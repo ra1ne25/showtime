@@ -12,6 +12,7 @@ import argparse
 import json
 import math
 from pathlib import Path
+import shutil
 import subprocess
 import time
 import shlex
@@ -140,6 +141,47 @@ def main():
         dispatch_action(args, steps, parser, text)
 
 
+AXE2_ALIGNMENT = ("axe2_batch_bounds: AXe 2 logs no per-event HID lines. A tap is dated at its 'Batch closed' line "
+                  "(calibrated 2026-12-14 on AXe 2.3.0 with --post-delay 0: the app's press highlight appeared "
+                  "0.02-0.10 s, median ~0.05 s, after that line); typing spans the last 'Global setup complete.' "
+                  "line to 'Batch closed'; physical_touch_down_not_measured")
+
+
+def axe_major_version(axe):
+    """AXe 1.x logs each HID event; 2.x only logs batch setup and completion."""
+    path = Path(str(axe)).expanduser()
+    resolved = str(path) if path.is_file() else shutil.which(str(axe))
+    if not resolved:
+        return 0
+    try:
+        out = subprocess.run([resolved, "--version"], capture_output=True, text=True, timeout=15).stdout
+        digits = out.strip().lstrip("vV").split(".")[0]
+        return int(digits)
+    except Exception:  # unknown or unusable binary: keep the legacy AXe 1 contract
+        return 0
+
+
+def axe2_batch_bounds(lines, single_touch=False):
+    """Bound the steps of an AXe 2 batch by its own log lines.
+
+    AXe 2 prints nothing per HID event, only setup and batch completion.
+    Video calibration showed that a tap with --post-delay 0 lands at the end
+    of the batch, so a single touch is dated at 'Batch closed'; multi-step
+    input (typing) spans setup to close. Returns ([start_ms], [end_ms]) or
+    ([], []) when the batch did not succeed.
+    """
+    texts = [line["text"] for line in lines]
+    if not any(t.startswith("✓ Batch completed successfully") for t in texts):
+        return [], []
+    setups = [line["ms"] for line in lines if line["text"] == "Global setup complete."]
+    closed = [line["ms"] for line in lines if line["text"].startswith("Batch closed")]
+    if not setups or not closed or closed[-1] < setups[-1]:
+        return [], []
+    if single_touch:
+        return [closed[-1]], [closed[-1]]
+    return [setups[-1]], [closed[-1]]
+
+
 def dispatch_action(args, steps, parser, text):
     clock = json.loads(args.clock.read_text())
     if clock.get("ready_ms") is None or clock.get("exit_code") is not None or clock.get("stop_requested_ms") is not None:
@@ -166,6 +208,13 @@ def dispatch_action(args, steps, parser, text):
             args.point = point
         except (ValueError, IndexError) as error:
             parser.error(str(error))
+    axe_major = axe_major_version(args.axe)
+    if axe_major >= 2:
+        if args.type == "long_press":
+            raise SystemExit("AXe %d does not log touch down/up separately; a hold cannot be journaled." % axe_major)
+        if args.type == "tap" and "--post-delay" not in shlex.split(steps[0]):
+            # AXe 2 waits ~0.85 s after a tap by default; that idle wait would widen the dispatch bounds.
+            steps = [steps[0] + " --post-delay 0"]
     started = time.time_ns()/1_000_000
     command = [str(args.axe), "batch", "--udid", clock["simulator"],
                "--tap-style", args.tap_style, "--verbose"]
@@ -180,16 +229,21 @@ def dispatch_action(args, steps, parser, text):
     ended = time.time_ns()/1_000_000
     dispatch = [line["ms"] for line in lines if line["text"].startswith("Sending ")]
     completed = [line["ms"] for line in lines if line["text"] == "HID event performed successfully."]
+    alignment = "axe_hid_dispatch_log; physical_touch_down_not_measured"
+    if not dispatch and not completed and axe_major >= 2:
+        dispatch, completed = axe2_batch_bounds(lines, single_touch=args.type == "tap")
+        alignment = AXE2_ALIGNMENT
     log_path = args.journal.with_name(args.journal.stem+"-"+args.id+".dispatch.json")
     log_path.parent.mkdir(parents=True, exist_ok=True)
     log_path.write_text(json.dumps({"step": args.step, "steps": steps, "tap_style": args.tap_style, "command_start_ms": started,
-        "command_end_ms": ended, "exit_code": code, "lines": lines}, indent=2)+"\n")
+        "command_end_ms": ended, "exit_code": code, "axe_major_version": axe_major, "alignment": alignment,
+        "lines": lines}, indent=2)+"\n")
     if code or not dispatch or not completed:
         raise SystemExit("Action failed or lacks HID dispatch evidence: "+str(log_path))
     event = {"id": args.id, "type": args.type, "tap_style": args.tap_style,
         "source_start": (dispatch[0]-clock["ready_ms"])/1000,
         "source_end": (completed[-1]-clock["ready_ms"])/1000,
-        "alignment": "axe_hid_dispatch_log; physical_touch_down_not_measured",
+        "alignment": alignment,
         "dispatch_log": str(log_path.resolve())}
     if args.type == "type_text":
         event.update(character_count=len(text), character_delay_seconds=args.character_delay,

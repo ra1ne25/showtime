@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 
 sys.dont_write_bytecode = True
@@ -42,6 +43,16 @@ def diagnose(config_path, record=False, axe=None, tap_sequence=None):
     executable_axe = resolved_axe and os.access(resolved_axe, os.X_OK)
     check("axe", executable_axe, resolved_axe or "needed for native actions when recording",
           "Pass --axe /path/to/axe or provide the executable on PATH before recording.", record)
+    if executable_axe:
+        try:
+            version = subprocess.run([resolved_axe, "--version"], capture_output=True, text=True, timeout=15).stdout.strip()
+            major = int(version.lstrip("vV").split(".")[0])
+        except (OSError, ValueError, subprocess.SubprocessError):
+            version, major = "unknown", 0
+        supported = major < 2 or "axe_major_version" in (ROOT / "scripts/native_action.py").read_text(encoding="utf-8")
+        check("axe version", supported, version or "unknown",
+              "This AXe version logs no per-event HID lines and scripts/native_action.py does not support it. "
+              "Update showtime or install AXe 1.x and pass it with --axe.", record)
 
     config_path = Path(config_path).resolve()
     try:

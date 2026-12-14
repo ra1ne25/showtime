@@ -22,7 +22,7 @@ class DraftTests(unittest.TestCase):
         launch = patch.object(capture.subprocess, "Popen", return_value=self.process)
         self.launch = launch.start()
         self.addCleanup(launch.stop)
-        probe = patch.object(capture.subprocess, "run", return_value=Mock(returncode=0, stdout="h264\n"))
+        probe = patch.object(capture.subprocess, "run", return_value=Mock(returncode=0, stdout="h264,120\n"))
         self.probe = probe.start()
         self.addCleanup(probe.stop)
         self.addCleanup(self.recorder.shutdown)
@@ -99,6 +99,29 @@ class DraftTests(unittest.TestCase):
         self.assertEqual(self.finished()["state"], "error")
         self.process.terminate.assert_called_once()
         self.process.kill.assert_called_once()
+
+    def test_single_frame_draft_is_rejected(self):
+        self.probe.return_value.stdout = "h264,1\n"
+        output = self.begin()
+        self.recorder.stop()
+        result = self.finished()
+        self.assertEqual(result["state"], "error")
+        self.assertIn("слишком короткая", result["error"])
+        self.assertFalse(output.exists())
+        self.assertFalse(self.partial.exists())
+
+    def test_publish_falls_back_when_hard_links_are_unsupported(self):
+        partial, output = self.directory / ".a.mp4", self.directory / "a.mp4"
+        partial.write_bytes(b"x")
+        with patch.object(Path, "hardlink_to", side_effect=OSError("no links")):
+            capture._publish(partial, output)
+        self.assertEqual(output.read_bytes(), b"x")
+        self.assertFalse(partial.exists())
+        partial.write_bytes(b"y")
+        with patch.object(Path, "hardlink_to", side_effect=FileExistsError):
+            with self.assertRaises(FileExistsError):
+                capture._publish(partial, output)
+        self.assertEqual(output.read_bytes(), b"x")
 
     def test_simctl_early_exit(self):
         self.process.poll.return_value = self.process.wait.return_value = 2

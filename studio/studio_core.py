@@ -479,7 +479,10 @@ def render_zoom_frames(master: Path, out: Path, events: list[dict], params: dict
             camera = zoom_state(segs, frames / FPS)
             if stage or camera[0] > 1.000001:
                 buf = _compose_frame(buf, stage, camera).tobytes()
-            enc.stdin.write(buf)
+            try:
+                enc.stdin.write(buf)
+            except BrokenPipeError:
+                raise RuntimeError(f"video encoder stopped after {frames} frames") from None
             frames += 1
     if dec.returncode or enc.returncode or not frames or info["frames"] not in (0, frames):
         raise RuntimeError(f"zoom render failed after {frames} frames")
@@ -629,14 +632,20 @@ def audit_video(path: Path) -> dict:
     if info.get("audio"):
         tmpdir = tempfile.mkdtemp()
         target = Path(tmpdir) / "video-only.mp4"
-        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(path), "-map", "0:v:0",
-                        "-c:v", "copy", "-an", "-movflags", "+faststart", str(target)], check=True)
+        try:
+            subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(path), "-map", "0:v:0",
+                            "-c:v", "copy", "-an", "-movflags", "+faststart", str(target)], check=True)
+        except BaseException:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+            raise
         video_audited_separately = True
-    r = subprocess.run([str(SHOWTIME / ".venv/bin/python"), str(SHOWTIME / "scripts/render_quality.py"),
-                        str(target), "--report", str(report_path)], capture_output=True, text=True, env=env)
+    try:
+        r = subprocess.run([str(SHOWTIME / ".venv/bin/python"), str(SHOWTIME / "scripts/render_quality.py"),
+                            str(target), "--report", str(report_path)], capture_output=True, text=True, env=env)
+    finally:
+        if tmpdir:
+            shutil.rmtree(tmpdir, ignore_errors=True)
     j = _load_json(report_path, {}) or {}
-    if tmpdir:
-        shutil.rmtree(tmpdir, ignore_errors=True)
     return {"passed": bool(j.get("passed")) and r.returncode == 0, "returncode": r.returncode,
             "failures": j.get("failures", []),
             "video_audited_separately": video_audited_separately,
@@ -750,7 +759,10 @@ if __name__ == "__main__":
         a = ap.parse_args(sys.argv[2:])
         z = None
         if a.zoom and a.zoom != "none":
-            z = json.loads(a.zoom)
+            try:
+                z = json.loads(a.zoom)
+            except ValueError:
+                ap.error("--zoom expects a JSON object such as '{\"zoom\":1.42}' or 'none'")
         res = render_variant(a.run, a.master, a.name, z, a.sound, preset=a.preset, audit=not a.no_audit,
                              volume=a.volume, background=a.background)
         print(json.dumps(res, ensure_ascii=False, indent=2))

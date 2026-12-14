@@ -2,6 +2,8 @@
 exports/
 bin/
 server.log
+server.log.old
 __pycache__/
 *.pyc
 .folders.json
+HANDOFF.md

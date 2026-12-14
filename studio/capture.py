@@ -11,16 +11,35 @@ import time
 import uuid
 
 
+MIN_FRAMES = 2
+
+
+def _publish(partial: Path, output: Path) -> None:
+    """Make the finished draft visible without overwriting anything."""
+    try:
+        output.hardlink_to(partial)
+    except OSError:
+        # Some volumes (exFAT, network shares) have no hard links. The name is a fresh UUID.
+        if output.exists():
+            raise
+        partial.rename(output)
+
+
 def _check_video(path: Path) -> None:
     if not path.is_file() or path.stat().st_size == 0:
         raise RuntimeError("Симулятор не сохранил видео")
     probe = subprocess.run(
-        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-         "stream=codec_name", "-of", "csv=p=0", str(path)],
-        timeout=5, capture_output=True, text=True,
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries",
+         "stream=codec_name,nb_read_packets", "-of", "csv=p=0", str(path)],
+        timeout=30, capture_output=True, text=True,
     )
-    if probe.returncode or probe.stdout.strip() != "h264":
+    codec, _, packets = probe.stdout.strip().partition(",")
+    if probe.returncode or codec != "h264":
         raise RuntimeError("Не удалось проверить черновик H.264")
+    # simctl needs a moment after start; a stop in the first seconds can leave a single frame.
+    if packets.isdigit() and int(packets) < MIN_FRAMES:
+        raise RuntimeError("Запись слишком короткая: симулятор не успел сохранить кадры. "
+                           "Записывайте не меньше 3 секунд")
 
 
 def _finish(process: subprocess.Popen) -> None:
@@ -134,7 +153,7 @@ class _Recorder:
             _finish(process)
             _check_video(partial)
             # Publish without overwriting any existing file.
-            output.hardlink_to(partial)
+            _publish(partial, output)
         except Exception as exc:
             error = str(exc)
             log.seek(0, 2)

@@ -57,7 +57,18 @@ class GalleryTests(unittest.TestCase):
                             **{"Content-Type": "application/json"})
 
     def test_assets_and_version(self):
-        self.assertEqual(json.loads(self.request("/api/health")[1])["api"], 6)
+        health = json.loads(self.request("/api/health")[1])
+        self.assertEqual(health["api"], 6)
+        self.assertEqual(health["version"], server.VERSION)
+        status, body, headers = self.request("/favicon.ico")
+        self.assertEqual((status, headers["Content-Type"]), (200, "image/svg+xml"))
+        self.assertTrue(body.startswith(b"<svg"))
+
+    def test_unexpected_error_is_json_not_a_dropped_connection(self):
+        with patch.object(server.core, "list_runs", side_effect=RuntimeError("boom")):
+            status, body, _ = self.request("/api/works")
+        self.assertEqual(status, 500)
+        self.assertEqual(json.loads(body), {"error": "boom"})
         with patch.object(server, "PAGE", self.base / "gallery.html"):
             for name, mime in [("gallery.css", "text/css"), ("gallery.js", "text/javascript")]:
                 (self.base / name).write_bytes(b"asset")

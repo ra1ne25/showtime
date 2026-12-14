@@ -31,3 +31,7 @@ wrapper and a local preview gallery, exposed to agents as an MCP server (`studio
 Run `./studio/setup.sh` and `./studio/start.sh` after installing showtime.
 The gallery can render variants and compare them with the master at the same playback position.
 Agents can call `doctor` to check dependencies before rendering.
+
+## License
+
+The Studio add-on in [`studio/`](studio/) is released under the [MIT License](studio/LICENSE). The rest of the repository comes from upstream [mishanaer/showtime](https://github.com/mishanaer/showtime), which does not state a license; its rights remain with its authors.

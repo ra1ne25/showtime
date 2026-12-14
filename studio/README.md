@@ -1,6 +1,6 @@
 # Showtime Studio
 
-[Development notes / Заметки о разработке](HANDOFF.md) · Create a video from scratch in the browser: pick a simulator and app, write a scenario, record a manual draft and hand a ready brief to an agent.
+Create a video from scratch in the browser: pick a simulator and app, write a scenario, record a manual draft and hand a ready brief to an agent.
 
 **Showtime Studio** · [English guide](GUIDE.en.md) · [AI prompts](PROMPTS.en.md) · [Инструкция](GUIDE.ru.md) · [Промпты для ИИ](PROMPTS.md)
 
@@ -57,7 +57,7 @@ then edit and copy the prompt to your agent. Studio sends nothing automatically.
 
 For a foreground server run `studio/.venv/bin/python studio/server.py --open`
 and stop with Ctrl+C. Restart older servers after upgrading. The detached server
-logs to `studio/server.log`. Use absolute paths for directory overrides.
+logs to `studio/server.log` (rotated to `server.log.old` at 2 MB). Use absolute paths for directory overrides.
 
 | Variable | Default |
 | --- | --- |
@@ -154,6 +154,9 @@ studio/.venv/bin/python studio/studio_core.py render finflow-year-review-2026 \
 ```
 
 ## Notes
+
+- Version 1.0.0 ([changelog](CHANGELOG.md), [MIT license](LICENSE)). `studio/.venv/bin/python studio/server.py --version` prints it; `/api/health` reports it.
+- Draft recordings shorter than a couple of seconds can contain no frames. Studio rejects them with a message; record at least 3 seconds.
 
 - ffmpeg 9 removed `-vsync`, which upstream `render_quality.py` still passes; studio installs a
   tiny PATH shim (`studio/bin/ffmpeg`, generated on demand) around it for audits.

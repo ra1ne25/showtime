@@ -7,9 +7,12 @@ const summary = v => [v.external?'Файл':v.file?'Вариант':v.id==='show
   v.audit_passed===true?'Проверен':v.audit_passed===false?'Ошибка аудита':''].filter(Boolean).join(' · ')
 const jsonPost = data => ({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
 async function request(url,options){
-  const response=await fetch(url,options)
-  const data=await response.json()
-  if(!response.ok) throw Error(data.error||response.statusText)
+  let response
+  try{response=await fetch(url,options)}
+  catch{throw Error('Studio не отвечает. Проверьте, что сервер запущен (./studio/start.sh)')}
+  const data=await response.json().catch(()=>null)
+  if(!response.ok) throw Error(data?.error||response.statusText||'Ошибка сервера '+response.status)
+  if(data===null) throw Error('Неожиданный ответ сервера')
   return data
 }
 const post=(url,data)=>request(url,jsonPost(data))

@@ -99,8 +99,9 @@ def check():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true")
+    options = parser.parse_args()
     result = check()
-    if parser.parse_args().json:
+    if options.json:
         print(json.dumps(result, indent=2))
     else:
         for item in result["checks"]:

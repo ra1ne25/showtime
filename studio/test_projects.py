@@ -7,6 +7,10 @@ from unittest.mock import patch
 import projects
 
 
+UPSTREAM = (projects.SHOWTIME / ".venv/bin/python").is_file() and (projects.SHOWTIME / "scripts/showtime_run.py").is_file()
+
+
+@unittest.skipUnless(UPSTREAM, "needs the upstream showtime checkout and its .venv (docs/install.md)")
 class ProjectTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()

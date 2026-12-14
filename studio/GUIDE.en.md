@@ -127,5 +127,5 @@ For clients with a single command array, put the Python executable first and the
 | The gallery shows old controls | Restart the previous Studio server after upgrading. Check `studio/server.log` for startup errors. |
 | The default port is busy | Run `SHOWTIME_STUDIO_PORT=8766 ./studio/start.sh`. Set the same variable for your MCP process. |
 | No simulator window opens | Studio looks for Simulator.app in the active Xcode, and on Xcode 27 uses Device Hub (`devices://device/open?id=<UDID>`). If the window does not appear, the app still launches and records through `simctl`, and launch is confirmed by the running process. Check **Диагностика → AXe**. |
-| Recording error | Make sure the simulator is booted and the app is open. Do not stop within the first seconds: `simctl` may not have written frames yet. Check `studio/server.log` and retry. |
+| Recording error | Make sure the simulator is booted and the app is open. Do not stop within the first seconds: `simctl` may not have written frames yet, and Studio rejects a draft with fewer than two frames. Check `studio/server.log` and retry. |
 | A render finishes but fails audit | Inspect `audit.failures` and the report path. Check the master's frame rate, dimensions and codec. |

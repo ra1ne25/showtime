@@ -26,12 +26,16 @@ import studio_core as core
 import capture
 import folders
 import production
+from version import API, VERSION
 
 PORT = int(os.environ.get("SHOWTIME_STUDIO_PORT", "8765"))
 PAGE = Path(__file__).with_name("gallery.html")
-HEALTH = {"ok": True, "studio": str(core.STUDIO), "api": 6}
+HEALTH = {"ok": True, "studio": str(core.STUDIO), "api": API, "version": VERSION}
+LOG_LIMIT = 2 * 1024 * 1024
 ASSETS = {"/gallery.js": "text/javascript; charset=utf-8", "/gallery.css": "text/css; charset=utf-8"}
 PRODUCTION_ACTIONS = ("devices", "apps", "boot", "projects", "create", "launch", "record", "status", "stop")
+FAVICON = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" '
+           b'fill="#c2f780"/><path d="M9 9v14l10-7zM21 9v14" stroke="#171c11" fill="#171c11" stroke-width="2"/></svg>')
 RENDER_LOCK = threading.Lock()
 SELECTION_LOCK = threading.Lock()
 SELECTIONS = OrderedDict()
@@ -154,7 +158,7 @@ def render_request(data, *, output="mp4"):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "showtime-studio/0.2"
+    server_version = f"showtime-studio/{VERSION}"
 
     def log_message(self, fmt, *args):
         pass
@@ -254,12 +258,25 @@ class Handler(BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_GET(self):
+        try:
+            self._get()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as exc:
+            try:
+                self._json(500, {"error": str(exc)})
+            except OSError:
+                pass
+
+    def _get(self):
         if not self._local():
             return self._json(403, {"error": "Use the local Studio origin"})
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
         if path in ("/", "/index.html"):
             self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+        elif path == "/favicon.ico":
+            self._send(200, FAVICON, "image/svg+xml")
         elif path in ASSETS:
             try:
                 body = PAGE.with_name(path[1:]).read_bytes()
@@ -370,6 +387,11 @@ def ensure_server(port: int = PORT) -> str:
     if healthy(port):
         return url
     log = core.STUDIO / "server.log"
+    try:
+        if log.stat().st_size > LOG_LIMIT:
+            log.replace(log.with_suffix(".log.old"))
+    except OSError:
+        pass
     with log.open("ab") as output:
         process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--port", str(port)],
                                    stdout=output, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -387,6 +409,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=PORT)
     parser.add_argument("--open", action="store_true")
+    parser.add_argument("--version", action="version", version=f"showtime-studio {VERSION}")
     args = parser.parse_args()
     httpd = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     stopping = threading.Event()

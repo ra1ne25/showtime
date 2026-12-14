@@ -319,3 +319,19 @@ section:has(#scrub:not([hidden])) .stage{height:clamp(260px,calc(100dvh - 270px)
 .bar .push{margin-left:0}
 #loading.bad{top:50%;left:50%;transform:translate(-50%,-50%);max-width:min(440px,86%);padding:14px 16px;font-size:13px;text-align:center;border:1px solid #794947;background:#2a1816ee;color:#ffd0c6}
 #eventsHint{margin:8px 0}
+
+/* Роли файлов: готовый билд, черновик, технические */
+.tag{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid #3a3e45;background:#2a2d32;color:var(--muted);vertical-align:1px}
+.role-build{border-color:#51673b!important;background:#1f2a18}
+.role-build .tag{color:#182009;background:var(--accent);border-color:var(--accent)}
+.role-build small:first-of-type,#items .role-build small{color:var(--accent)}
+.role-draft .tag{color:#ffd9a8;border-color:#7a5a2c;background:#3a2c18}
+.role-tech{opacity:.78}
+.role-tech .tag{font-weight:500}
+.tech-group{margin-top:14px;border-top:1px dashed var(--line);padding-top:8px}
+.tech-group>summary{margin:0 0 6px;padding:4px 8px;cursor:pointer}
+.tech-group[open]>summary{color:#d6d8dc}
+#items .tech-group button,#pjFiles .tech-group button{margin-top:4px}
+#pjFiles .tech-group{display:grid;gap:6px}
+.note blockquote{margin:6px 0 0;padding:2px 0 2px 10px;border-left:2px solid #51673b;color:#d6d8dc;white-space:pre-wrap;overflow-wrap:anywhere}
+#pjDecisionsPane>p{margin-top:12px}

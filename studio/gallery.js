@@ -2,8 +2,19 @@
 const $ = id => document.getElementById(id)
 const player = document.querySelector('video')
 let initial = new URLSearchParams(location.search).get('video')
+// Роль файла в проекте: готовый билд, черновик, технический (репетиции, raw, промежуточные).
+const baseName=p=>String(p).split(/[\\/]/).pop()
+function videoRole(v){
+  const id=String(v.id||v.path||''), name=baseName(id)
+  if(v.file) return 'variant'
+  if(id==='showtime.mp4') return 'build'
+  if(/^draft-/.test(name)) return 'draft'
+  if(id.includes('/')||/^(raw|edited-|rehearsal|preview|showtime-)/.test(name)) return 'tech'
+  return 'other'
+}
+const ROLE_LABELS={build:'Готовый билд',draft:'Черновик',tech:'Технический',variant:'Вариант',other:'Запись'}
 const seconds = v => Number(v.duration ?? v.info?.duration ?? 0).toFixed(2)+' с'
-const summary = v => [v.external?'Файл':v.file?'Вариант':v.id==='showtime.mp4'?'Мастер':'Исходник',seconds(v),
+const summary = v => [v.external?'Файл':ROLE_LABELS[videoRole(v)],seconds(v),
   v.audit_passed===true?'Проверен':v.audit_passed===false?'Ошибка аудита':''].filter(Boolean).join(' · ')
 const jsonPost = data => ({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
 async function request(url,options){
@@ -29,7 +40,9 @@ const source=()=>videos.find(v=>v.path===$('source').value)
 const sources=()=>videos.filter(v=>!v.external&&!v.file&&v.run_id===$('run').value)
 function videoRow(v,child){
   const b=button(v.name,()=>select(v))
-  b.className=child?'child':''
+  b.className=(child?'child ':'')+'role-'+videoRole(v)
+  const role=videoRole(v)
+  if(role==='build'||role==='draft'){const tag=document.createElement('span');tag.className='tag';tag.textContent=ROLE_LABELS[role];b.append(tag)}
   const note=document.createElement('small')
   note.textContent=summary(v)
   b.append(note)
@@ -37,19 +50,34 @@ function videoRow(v,child){
   b.setAttribute('aria-current',String(v===current))
   return b
 }
-// Дерево: запись → её варианты. Вариант всегда лежит под своим исходником.
+let techOpen=false
+// Дерево: запись → её варианты. Технические файлы убраны в сворачиваемую группу.
 function library(){
   const query=$('filter').value.trim().toLowerCase()
   const inProject=videos.filter(v=>v.run_id===$('run').value)
   const hit=v=>v.name.toLowerCase().includes(query)
   const roots=inProject.filter(v=>!v.file)
   const kidsOf=root=>inProject.filter(v=>v.file&&v.master===root.path)
-  const nodes=[]
-  for(const root of roots){
+  const rank={build:0,draft:1,other:2,tech:3}
+  const rows=root=>{
     const kids=kidsOf(root)
     const shownKids=hit(root)?kids:kids.filter(hit)
-    if(!hit(root)&&!shownKids.length) continue
-    nodes.push(videoRow(root,false),...shownKids.map(kid=>videoRow(kid,true)))
+    return !hit(root)&&!shownKids.length?[]:[videoRow(root,false),...shownKids.map(kid=>videoRow(kid,true))]
+  }
+  const main=[],tech=[]
+  for(const root of [...roots].sort((a,b)=>rank[videoRole(a)]-rank[videoRole(b)]))
+    (videoRole(root)==='tech'?tech:main).push(...rows(root))
+  const nodes=[...main]
+  const techCount=tech.filter(n=>n.classList.contains('role-tech')).length
+  if(techCount){
+    const group=document.createElement('details')
+    group.className='tech-group'
+    group.open=techOpen||Boolean(query)||videoRole(current||{})==='tech'
+    group.ontoggle=()=>{if(!query)techOpen=group.open}
+    const title=document.createElement('summary')
+    title.textContent='Технические файлы · '+techCount
+    group.append(title,...tech)
+    nodes.push(group)
   }
   const lost=inProject.filter(v=>v.file&&!roots.some(root=>root.path===v.master)&&hit(v))
   if(lost.length){
@@ -985,6 +1013,7 @@ function setPjTab(tab){
   pageState.tab=tab
   for(const item of document.querySelectorAll('#pjTabs button'))item.setAttribute('aria-pressed',String(item.dataset.tab===tab))
   $('pjNotesPane').hidden=tab!=='notes'
+  $('pjDecisionsPane').hidden=tab!=='decisions'
   $('pjActivity').hidden=tab!=='events'
 }
 for(const item of document.querySelectorAll('#pjTabs button'))item.onclick=()=>setPjTab(item.dataset.tab)
@@ -997,7 +1026,7 @@ async function openProjectPage(id){
   $('pjTitle').textContent='Загружаем проект…'
   $('pjChip').textContent=''
   $('pjBlocked').hidden=true
-  for(const box of ['pjStages','pjFiles','pjActivity','pjFeedback','pjActions'])$(box).replaceChildren()
+  for(const box of ['pjStages','pjFiles','pjActivity','pjFeedback','pjActions','pjDecisions'])$(box).replaceChildren()
   $('pjNext').textContent=''
   $('pjNotesTab').textContent='Замечания'
   setPjTab('notes')
@@ -1033,7 +1062,7 @@ function keepScroll(box,nodes,follow){
   box.scrollTop=follow&&atBottom?box.scrollHeight:top
 }
 // В редакторе проект открывается с мастера: рядом сразу видны его варианты.
-const isMaster=v=>fileName(v.id||v.path)==='showtime.mp4'
+const isMaster=v=>videoRole(v)==='build'
 function bestVideo(d){
   const ordered=[...d.videos.filter(isMaster),...d.videos.filter(v=>!isMaster(v)&&!v.draft),...d.videos.filter(v=>v.draft),...d.variants.map(v=>({path:v.file}))]
   return ordered[0]
@@ -1068,25 +1097,43 @@ function renderProject(d){
   keepScroll($('pjActivity'),d.activity.length?d.activity.map(eventRow):[emptyNote('Событий пока нет')],true)
   const open=d.feedback.filter(i=>i.status==='open'), closed=d.feedback.filter(i=>i.status!=='open')
   $('pjNotesTab').textContent='Замечания'+(open.length?' · '+open.length:'')
+  const decisions=d.decisions||[]
+  $('pjDecisionsTab').textContent='Решения'+(decisions.length?' · '+decisions.length:'')
+  keepScroll($('pjDecisions'),decisions.length?[...decisions].reverse().map(decisionRow):[emptyNote('Решений пока нет. Когда вы ответите ИИ в чате (какой аккаунт снимать, принят ли ролик), он сохранит это здесь.')],false)
   keepScroll($('pjFeedback'),open.length+closed.length?[...open,...closed].map(feedbackRow):[emptyNote('Замечаний пока нет')],false)
 }
 function renderFiles(d){
   const nodes=[]
   const kids=new Set()
-  for(const file of [...d.videos].sort((a,b)=>Number(isMaster(b))-Number(isMaster(a)))){
+  const rank={build:0,draft:1,other:2,tech:3}
+  const sorted=[...d.videos].sort((a,b)=>rank[videoRole(a)]-rank[videoRole(b)])
+  const add=(file,into)=>{
     const own=d.variants.filter(item=>item.master===file.path)
     own.forEach(item=>kids.add(item))
-    nodes.push(fileButton(file.id,[file.size_mb+' МБ',dateTime(file.modified),file.draft?'черновик':''].filter(Boolean).join(' · '),file.path,false),
-      ...own.map(item=>fileButton(item.name,[seconds(item),item.audit_passed===true?'Проверен':item.audit_passed===false?'Ошибка аудита':''].filter(Boolean).join(' · '),item.file,true)))
+    into.push(fileButton(file.id,[file.size_mb+' МБ',dateTime(file.modified)].filter(Boolean).join(' · '),file.path,false,videoRole(file)),
+      ...own.map(item=>fileButton(item.name,[seconds(item),item.audit_passed===true?'Проверен':item.audit_passed===false?'Ошибка аудита':''].filter(Boolean).join(' · '),item.file,true,'variant')))
+  }
+  const tech=[]
+  for(const file of sorted)add(file,videoRole(file)==='tech'?tech:nodes)
+  if(tech.length){
+    const group=document.createElement('details')
+    group.className='tech-group'
+    group.open=techOpen
+    group.ontoggle=()=>{techOpen=group.open}
+    const title=document.createElement('summary')
+    title.textContent='Технические файлы · '+sorted.filter(f=>videoRole(f)==='tech').length
+    group.append(title,...tech)
+    nodes.push(group)
   }
   const lost=d.variants.filter(item=>!kids.has(item))
-  if(lost.length)nodes.push(emptyNote('Варианты без исходника'),...lost.map(item=>fileButton(item.name,seconds(item),item.file,false)))
+  if(lost.length)nodes.push(emptyNote('Варианты без исходника'),...lost.map(item=>fileButton(item.name,seconds(item),item.file,false,'variant')))
   $('pjFiles').replaceChildren(...(nodes.length?nodes:[emptyNote('Видео в папке проекта пока нет. Запишите черновик или передайте проект ИИ.')]))
 }
-function fileButton(name,note,path,child){
+function fileButton(name,note,path,child,role){
   const item=videos.find(v=>v.path===path)
   const row=button(name,()=>navigate(videoUrl(item||{path})))
-  if(child)row.className='child'
+  row.className=(child?'child ':'')+'role-'+(role||'other')
+  if(role&&role!=='variant'){const tag=document.createElement('span');tag.className='tag';tag.textContent=ROLE_LABELS[role];row.append(tag)}
   row.title=path
   const small=document.createElement('small')
   small.textContent=note
@@ -1104,6 +1151,31 @@ function eventRow(event){
   text.textContent=event.message
   row.append(at,who,text)
   return row
+}
+const TOPIC_LABELS={data_policy:'Данные в кадре',acceptance:'Приёмка ролика',preference:'Пожелание'}
+const VALUE_LABELS={demo:'демо-аккаунт',current:'текущий аккаунт'}
+function decisionRow(item){
+  const note=document.createElement('article')
+  note.className='note'
+  const head=document.createElement('div')
+  head.className='note-head'
+  const topic=document.createElement('strong')
+  topic.textContent=TOPIC_LABELS[item.topic]||item.topic
+  const meta=document.createElement('span')
+  meta.className='muted'
+  meta.textContent=[dateTime(item.time),VALUE_LABELS[item.value]].filter(Boolean).join(' · ')
+  head.append(topic,meta)
+  const what=document.createElement('p')
+  what.textContent=item.summary
+  const quote=document.createElement('blockquote')
+  quote.textContent=item.quote
+  note.append(head,what,quote)
+  if(item.file){
+    const file=document.createElement('small')
+    file.textContent='Файл '+item.file+' · sha256 '+String(item.sha256||'').slice(0,12)
+    note.append(file)
+  }
+  return note
 }
 function jumpTo(path,at){
   const item=videos.find(v=>v.path===path)

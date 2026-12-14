@@ -35,7 +35,7 @@
 <div class="pj-grid">
 <div class="pj-main"><h2>Видео проекта</h2><div id="pjFiles"></div></div>
 <div class="pj-side">
-<div class="tabs" id="pjTabs" role="group" aria-label="Раздел"><button data-tab="notes" aria-pressed="true" id="pjNotesTab">Замечания</button><button data-tab="events" aria-pressed="false">События</button></div>
+<div class="tabs" id="pjTabs" role="group" aria-label="Раздел"><button data-tab="notes" aria-pressed="true" id="pjNotesTab">Замечания</button><button data-tab="decisions" aria-pressed="false" id="pjDecisionsTab">Решения</button><button data-tab="events" aria-pressed="false">События</button></div>
 <div id="pjNotesPane">
 <div id="pjFeedback" class="scroll"></div>
 <form id="pjForm">
@@ -46,6 +46,7 @@
 <p class="muted">Решение — ваши слова для ИИ. Studio само ничего не утверждает. Замечание к конкретному кадру оставляйте в редакторе.</p>
 </form>
 </div>
+<div id="pjDecisionsPane" hidden><div id="pjDecisions" class="scroll"></div><p class="muted">Это то, что вы решили в чате с ИИ, записано дословно. Согласованиями такие записи не считаются: их оформляет review_gate.py.</p></div>
 <div id="pjActivity" class="scroll" role="log" aria-label="События проекта" hidden></div>
 </div>
 </div>

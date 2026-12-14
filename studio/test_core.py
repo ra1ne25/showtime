@@ -20,11 +20,12 @@ class LibraryTests(unittest.TestCase):
             (run / "run.json").write_text("{}")
             (run / "showtime.mp4").touch()
             (run / ".hidden.mp4").touch()
-            info = dict(duration=1, frames=60, audio=None, width=1920, height=1920)
+            info = dict(duration=1, frames=60, fps="60/1", audio=None, width=1920, height=1920)
             with patch.object(core, "runs_root", return_value=Path(root)), patch.object(
                 core, "_video_metadata", return_value=(info, "digest")
             ):
                 runs = core.list_runs()
+            self.assertEqual(runs[0]["videos"][0]["fps"], "60/1")
             self.assertEqual([v["id"] for v in runs[0]["videos"]], ["showtime.mp4"])
 
 
@@ -57,6 +58,67 @@ class BackgroundTests(unittest.TestCase):
         for invalid in ("#123", "#00FFgg", "relative.png", "#111111:#222"):
             with self.assertRaises(ValueError):
                 core.background_image(invalid)
+
+    def test_gradient_angles_match_css(self):
+        colors = "#000000:#ffffff"
+        default = core.background_image(colors)
+        np.testing.assert_array_equal(default, core.background_image(colors + "@180"))
+        upward = core.background_image(colors + "@0")
+        self.assertEqual(upward.getpixel((0, 0)), (255, 255, 255))
+        self.assertEqual(upward.getpixel((0, 11)), (0, 0, 0))
+        diagonal = core.background_image(colors + "@45")
+        self.assertEqual(diagonal.getpixel((0, 11)), (0, 0, 0))
+        self.assertEqual(diagonal.getpixel((11, 0)), (255, 255, 255))
+        np.testing.assert_array_equal(diagonal, core.background_image(colors + "@-315.0"))
+        with self.assertRaises(ValueError):
+            core.background_image(colors + "@nan")
+
+    def test_preview_seeks_and_reuses_frames_until_replacement(self):
+        self.master.touch()
+        info = dict(width=12, height=12, fps="60/1", duration=1, frames=60)
+        raw = Image.new("RGB", (12, 12), "red").tobytes()
+        self.addCleanup(core._decode_frame.cache_clear)
+        with patch.object(core, "_video_metadata", return_value=(info, "digest")), \
+                patch.object(core.subprocess, "check_output", return_value=raw) as decode:
+            preview = core.preview_frame(self.master, 0.5, None, None)
+            with Image.open(io.BytesIO(preview)) as image:
+                self.assertEqual(image.format, "JPEG")
+                self.assertGreater(image.getpixel((2, 2))[0], 245)
+            self.assertEqual(preview, core.preview_frame(self.master, 0.502, None, None))
+            decode.assert_called_once()
+            self.master.write_bytes(b"replacement")
+            core.preview_frame(self.master, 0.5, None, None)
+            self.assertEqual(decode.call_count, 2)
+            with self.assertRaises(ValueError):
+                core.preview_frame(self.master, -1, None, None)
+
+    def test_transparent_preview_and_export_preserve_edge_alpha(self):
+        self.master.touch()
+        geometry = {"device": [2, 1, 8, 10], "screen": [3, 2, 6, 8]}
+        (self.stage / "geometry.json").write_text(json.dumps(geometry))
+        layer = Image.new("RGBA", (12, 12))
+        layer.paste((200, 120, 50, 128), (2, 1, 10, 11))
+        layer.save(self.stage / "device-layer.png")
+        Image.new("L", (6, 8), 255).save(self.stage / "screen-mask.png")
+        path = self.root / "background.png"
+        Image.new("RGBA", (12, 12), (10, 20, 30, 85)).save(path)
+        info = dict(width=12, height=12, fps="60/1", duration=1, frames=60)
+        raw = Image.new("RGB", (12, 12), "blue").tobytes()
+        with patch.object(core, "_video_metadata", return_value=(info, "digest")), \
+                patch.object(core, "_decode_frame", return_value=raw):
+            for render in (core.preview_frame, core.export_png):
+                with Image.open(io.BytesIO(render(self.master, 0, None, "transparent"))) as image:
+                    self.assertEqual((image.format, image.mode), ("PNG", "RGBA"))
+                    self.assertEqual(image.getpixel((0, 0))[3], 0)
+                    self.assertEqual(image.getpixel((2, 1)), (200, 120, 50, 128))
+                    self.assertEqual(image.getpixel((4, 3)), (0, 0, 255, 255))
+            with Image.open(io.BytesIO(core.export_png(self.master, 0, None, str(path)))) as image:
+                self.assertEqual(image.getpixel((0, 0)), (10, 20, 30, 85))
+            with Image.open(io.BytesIO(core.preview_frame(self.master, 0, None, str(path)))) as image:
+                self.assertEqual(image.format, "JPEG")
+        self.assertEqual(core.background_image(str(path)).mode, "RGB")
+        with self.assertRaises(ValueError):
+            core.prepare_stage(self.master, "transparent")
 
     def test_device_mask_and_geometry(self):
         geometry = {"device": [2, 1, 8, 10], "screen": [3, 2, 6, 8]}

@@ -7,6 +7,7 @@ Exposes showtime post-production to agents:
   set_folders        choose existing directories for runs and exports
   list_works         runs, masters and rendered variants with metadata
   render_variant     springy tap-zoom camera and/or synthesized UI sound on a run's master
+  export_png         export a full-resolution still with optional alpha
   audit_video        run showtime's render_quality.py delivery audit on any MP4
   preview_url        ensure the local preview gallery is running; return its URL
 
@@ -18,12 +19,13 @@ import json
 import re
 import sys
 import traceback
+import tempfile
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 
 TOOLS = [
@@ -63,8 +65,8 @@ TOOLS = [
                 "in_lead": {"type": "number", "minimum": 0, "maximum": 60}, "hold": {"type": "number", "minimum": 0, "maximum": 60}, "out": {"type": "number", "minimum": 0, "maximum": 60}},
                 "additionalProperties": False},
             "background": {"type": "string",
-                           "pattern": r"^(#[0-9A-Fa-f]{6}(:#[0-9A-Fa-f]{6})?|/.+\.([Pp][Nn][Gg]|[Jj][Pp][Ee]?[Gg]))$",
-                           "description": "For a static showtime master with stage files, use #RRGGBB, a vertical #RRGGBB:#RRGGBB gradient or an absolute PNG/JPEG path."},
+                           "pattern": r"^(#[0-9A-Fa-f]{6}(:#[0-9A-Fa-f]{6}(?:@[+-]?[0-9]+(?:[.][0-9]+)?)?)?|/.+\.([Pp][Nn][Gg]|[Jj][Pp][Ee]?[Gg]))$",
+                           "description": "For a static showtime master with stage files, use #RRGGBB, a #RRGGBB:#RRGGBB gradient with optional CSS angle in degrees (@135, default 180) or an absolute PNG/JPEG path."},
             "sound": {"type": "boolean", "description": "Add synthesized tap clicks and zoom whooshes (AAC stereo).", "default": False},
             "preset": {"type": "string", "enum": ["soft", "minimal", "ui-click"], "default": "soft",
                        "description": "Sound design preset when sound is enabled."},
@@ -87,6 +89,20 @@ TOOLS = [
             "additionalProperties": False},
     },
 ]
+
+
+_render = next(t for t in TOOLS if t["name"] == "render_variant")["inputSchema"]["properties"]
+TOOLS.append({
+    "name": "export_png",
+    "description": "Export one full-resolution PNG frame of showtime.mp4. Defaults to transparent RGBA.",
+    "inputSchema": {"type": "object", "properties": {
+        "run": _render["run"], "zoom": _render["zoom"],
+        "time": {"type": "number", "minimum": 0, "maximum": 86400, "description": "Frame time in seconds."},
+        "background": {"type": "string", "default": "transparent",
+                       "pattern": r"^(?:transparent|" + _render["background"]["pattern"][1:-1] + ")$",
+                       "description": "Use transparent or a render_variant background."}},
+        "required": ["run", "time"], "additionalProperties": False}
+})
 
 
 def validate(value, schema: dict, field: str = "arguments") -> None:
@@ -156,12 +172,25 @@ def call_tool(name: str, args: dict) -> dict:
         if run:
             runs = [r for r in runs if run in r["run_id"]]
         return add_preview({"runs": runs, "exports": core.list_exports(run)})
-    if name == "render_variant":
+    if name in ("render_variant", "export_png"):
         zoom = args.get("zoom")
         if zoom is True or zoom == {}:
             zoom = {"zoom": 1.42}
         elif zoom is False:
             zoom = None
+        if name == "export_png":
+            run = core.find_run(args["run"])
+            master = (run / "showtime.mp4").resolve()
+            if master.parent != run:
+                raise ValueError("The master must be inside the project")
+            frame = core.export_png(master, args["time"], zoom, args.get("background", "transparent"))
+            output = core.exports_root() / run.name
+            if output.is_symlink() or output.resolve() == run:
+                raise ValueError("Invalid export folder")
+            output.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=output, prefix="frame-", suffix=".png", delete=False) as f:
+                f.write(frame)
+            return {"file": f.name, "sha256": core.sha256_file(Path(f.name))}
         return add_preview(core.render_variant(
             args["run"], args.get("master"), args.get("name"), zoom,
             sound=args.get("sound", False), preset=args.get("preset", "soft"),

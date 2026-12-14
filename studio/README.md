@@ -1,5 +1,7 @@
 # Showtime Studio
 
+[Development handoff / Что осталось доделать](HANDOFF.md) · The new simulator recording wizard is still in development.
+
 **Showtime Studio** · [English guide](GUIDE.en.md) · [AI prompts](PROMPTS.en.md) · [Инструкция](GUIDE.ru.md) · [Промпты для ИИ](PROMPTS.md)
 
 Create a new edit of a finished [showtime](https://github.com/mishanaer/showtime) video
@@ -23,13 +25,24 @@ Run `python3 studio/doctor.py` for diagnostics before installation or
 Exit code 1 means a required check failed. An empty run library is a warning.
 On macOS, `brew install ffmpeg` supplies the media tools.
 
-Choose a project under **Исходный проект**, adjust zoom and focus, then click
-**Создать вариант**. Zoom at 1× disables camera movement. Audio synthesis replaces
-the soundtrack. Camera rendering assumes a silent 1920×1920, 60 fps master.
-The gallery uses `showtime.mp4`, edited tap events and `stage/geometry.json`.
+Use **Папки** → **Обзор** to browse project and export folders. Select **Проект**
+and a project MP4 in **Исходник**. Start with `showtime.mp4`. Zoom requires
+1920 × 1920 at 60 fps. Set 1× to disable camera movement. Tap effects use edited
+events and `stage/geometry.json`. Audio synthesis replaces the soundtrack.
+
+Use the time slider in **Предпросмотр** to inspect a frame with effects.
+Switch to **Видео** to play the selected file. Click **Создать вариант** to render.
 Each browser render gets a new filename. **Показать мастер** compares at the same
 playback time. **Копировать ссылку** creates a local link containing the file path.
 Use **Скачать MP4** to get the video for sharing.
+
+For a transparent still from the project-root `showtime.mp4`, choose **Фон** →
+**Прозрачный**, select a time in **Предпросмотр**, then click **Скачать PNG**.
+The 1920 × 1920 RGBA image preserves transparency. The checkerboard appears only in the preview.
+
+Use **Открыть MP4** to watch a standalone file outside a project. Direct effects rendering
+requires a project. Open **Задание для ИИ**, choose RU or EN and a task, check the local paths,
+then edit and copy the prompt to your agent. Studio sends nothing automatically.
 
 For a foreground server run `studio/.venv/bin/python studio/server.py --open`
 and stop with Ctrl+C. Restart older servers after upgrading. The detached server
@@ -51,8 +64,10 @@ logs to `studio/server.log`. Use absolute paths for directory overrides.
 
 ## What it does
 
-- **Background** — use a solid color, vertical gradient or PNG/JPEG behind the stationary device.
-  Requires the original stage geometry, device layer and screen mask.
+- **Background** — open **Фон** for palettes, HEX fields, a gradient angle and a color swap
+  button, or select a PNG/JPEG. Requires `showtime.mp4`, a stationary device and the original
+  stage geometry, device layer and screen mask. MCP accepts `#37345d:#d39596` for a
+  top-to-bottom gradient or `#37345d:#d39596@135` for a CSS angle of 135°.
 - **Sound preview** — choose soft taps with subtle camera movement (`soft`), taps only (`minimal`)
   or the original effects (`ui-click`). Adjust `volume` from 0 to 1 and click **Прослушать**.
 
@@ -98,6 +113,7 @@ Tools:
 | `set_folders` | Set `runs` or `exports` to existing absolute directories. Browser and MCP share `studio/.folders.json`, which overrides environment defaults. |
 | `list_works` | Runs (masters, raw takes) and rendered variants with duration, resolution, audio, audit status. |
 | `render_variant` | Render a variant: `run`, optional `master`, `name`, `zoom` (object/true/false), `sound` (bool), `preset`, `volume`, `background`, `audit` (bool). Returns path, SHA-256, audit summary and preview URL. |
+| `export_png` | Export one frame from the project-root `showtime.mp4` with stage files. Requires `run` and `time` in seconds. Optional `zoom` accepts a boolean or object. Optional `background` defaults to `transparent` and also accepts a color, gradient or PNG/JPEG path. Returns `file` and `sha256`. |
 | `audit_video` | `render_quality.py` delivery audit for an arbitrary MP4 path. |
 | `preview_url` | Start the local gallery if needed and return its URL (`http://127.0.0.1:8765/`), optionally open it. |
 
@@ -105,7 +121,7 @@ Example call:
 
 ```json
 {"name": "render_variant", "arguments": {"run": "finflow-year-review-2026", "name": "taps-center-sound",
-  "zoom": {"zoom": 1.42, "focus": "first-centered"}, "sound": true, "preset": "soft", "volume": 0.85, "background": "#37345d:#d39596"}}
+  "zoom": {"zoom": 1.42, "focus": "first-centered"}, "sound": true, "preset": "soft", "volume": 0.85, "background": "#37345d:#d39596@135"}}
 ```
 
 ## Preview gallery
@@ -116,7 +132,7 @@ studio/.venv/bin/python studio/server.py --port 8765 --open
 
 or simply call the `preview_url` MCP tool. The page polls `/api/works` every 4 s, plays MP4s from
 `/media?p=<path>` with HTTP Range support, and shows the recipe that produced each variant
-(JSON sidecars next to the MP4 in `studio/exports/<run>/`).
+(JSON sidecars next to the MP4 in the configured export folder under `<run>/`).
 
 ## CLI
 

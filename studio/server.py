@@ -15,6 +15,8 @@ import time
 import urllib.parse
 import uuid
 import webbrowser
+from collections import OrderedDict
+from fractions import Fraction
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -24,19 +26,90 @@ import folders
 
 PORT = int(os.environ.get("SHOWTIME_STUDIO_PORT", "8765"))
 PAGE = Path(__file__).with_name("gallery.html")
-HEALTH = {"ok": True, "studio": str(core.STUDIO), "api": 3}
+HEALTH = {"ok": True, "studio": str(core.STUDIO), "api": 5}
+ASSETS = {"/gallery.js": "text/javascript; charset=utf-8", "/gallery.css": "text/css; charset=utf-8"}
 RENDER_LOCK = threading.Lock()
+SELECTION_LOCK = threading.Lock()
+SELECTIONS = OrderedDict()
+MAX_SELECTIONS = 20
 
 
-def render_request(data):
-    if not isinstance(data, dict) or set(data) - {"preset", "volume", "background"} != {"run", "zoom", "sound"}:
-        raise ValueError("Expected run, zoom and sound")
+def video_identity(stat):
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
+def select_video(data):
+    if not isinstance(data, dict) or set(data) != {"path"} or not isinstance(data["path"], str):
+        raise ValueError("Укажите путь к MP4")
+    path = Path(data["path"])
+    if not path.is_absolute() or path.suffix.lower() != ".mp4":
+        raise ValueError("Укажите полный путь к MP4")
+    try:
+        path = path.resolve(strict=True)
+        if path.suffix.lower() != ".mp4" or not path.is_file():
+            raise ValueError("Выберите файл MP4")
+        identity = video_identity(path.stat())
+        info = core.probe_video(path)
+    except (OSError, RuntimeError, subprocess.SubprocessError, StopIteration, KeyError, ValueError) as exc:
+        raise ValueError("Не удалось открыть видео. Проверьте путь и формат MP4") from exc
+
+    with SELECTION_LOCK:
+        previous = SELECTIONS.pop(path, None)
+        token = previous[0] if previous and previous[1] == identity else uuid.uuid4().hex
+        SELECTIONS[path] = (token, identity)
+        if len(SELECTIONS) > MAX_SELECTIONS:
+            SELECTIONS.popitem(last=False)
+    return {"path": str(path), "info": info, "url": f"/selected/{token}"}
+
+
+def selected_video(token):
+    with SELECTION_LOCK:
+        for path, (key, identity) in SELECTIONS.items():
+            if token == key:
+                return path, identity
+    raise FileNotFoundError("Видео не выбрано")
+
+
+def browse(data):
+    if not isinstance(data, dict) or set(data) != {"path"} or not isinstance(data["path"], str):
+        raise ValueError("Введите путь к папке")
+    directory = Path(data["path"]) if data["path"] else Path.home()
+    if not directory.is_absolute():
+        raise ValueError("Введите полный путь к папке")
+    try:
+        directory = directory.resolve(strict=True)
+        entries = sorted((p for p in directory.iterdir() if not p.name.startswith(".")),
+                         key=lambda p: p.name.casefold())
+        children = [p for p in entries if p.is_dir()]
+        videos = [p.name for p in entries if p.suffix.lower() == ".mp4" and not p.is_symlink() and p.is_file()]
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(f"Не удалось открыть папку: {directory}") from exc
+
+    def is_run(path):
+        try:
+            return (path / "run.json").is_file()
+        except OSError:
+            return False
+
+    return {"path": str(directory), "parent": str(directory.parent) if directory.parent != directory else None,
+            "folders": [p.name for p in children], "videos": videos, "run": is_run(directory),
+            "projects": sum(is_run(p) for p in children)}
+
+
+def render_request(data, *, output="mp4"):
+    required = {"run", "zoom", "sound"}
+    if output != "mp4":
+        required.add("time")
+    if not isinstance(data, dict) or set(data) - {"preset", "volume", "background", "master"} != required:
+        raise ValueError("Expected " + ", ".join(sorted(required)))
     run_id, zoom, sound = data["run"], data["zoom"], data["sound"]
     if not isinstance(run_id, str) or not run_id or not isinstance(sound, bool):
         raise ValueError("Expected a run ID and a boolean sound flag")
     preset, volume = data.get("preset", "soft"), data.get("volume", 1.0)
     core.validate_sound(preset, volume)
     background = data.get("background")
+    if output == "mp4" and background == "transparent":
+        raise ValueError("Прозрачный фон доступен только при экспорте PNG")
     if background is not None and not isinstance(background, str):
         raise ValueError("Expected a color, gradient or image path")
     if zoom is not None:
@@ -44,13 +117,35 @@ def render_request(data):
             raise ValueError("Expected a zoom object with zoom and focus, or null")
         core.build_zoom_segments([], 1, zoom)  # Share camera parameter validation with CLI.
     run = next((r for r in core.list_runs() if r["run_id"] == run_id), None)
-    if not run or not any(v["id"] == "showtime.mp4" for v in run["videos"]):
-        raise ValueError("Run with a showtime.mp4 master not found")
+    master = data.get("master", "showtime.mp4")
+    if not run or not isinstance(master, str) or Path(master).is_absolute():
+        raise ValueError("Выберите проект и мастер из медиатеки")
+    video = next((v for v in run["videos"] if v["id"] == master), None)
+    if video is None:
+        raise ValueError("Мастер не найден в проекте")
     directory = Path(run["dir"]).resolve()
     if core.runs_root() not in (directory, directory.parent) or directory.name != run_id:
         raise ValueError("Invalid run directory")
+    source = (directory / master).resolve()
+    if not source.is_relative_to(directory) or not source.is_file() or source.suffix.lower() != ".mp4":
+        raise ValueError("Выберите MP4 из папки проекта")
+    if background is not None and master != "showtime.mp4":
+        raise ValueError("Для замены фона выберите showtime.mp4")
+    if zoom is not None or background is not None:
+        try:
+            fps = Fraction(video.get("fps") or "0")
+        except (ValueError, ZeroDivisionError):
+            fps = 0
+        if video.get("resolution") != f"{core.W}x{core.H}" or fps != core.FPS:
+            raise ValueError(f"Для приближения и замены фона нужен мастер {core.W}×{core.H}, {core.FPS} кадров/с")
+    if output != "mp4":
+        seconds = data["time"]
+        if type(seconds) not in (float, int) or not 0 <= seconds <= sys.float_info.max:
+            raise ValueError("Укажите время кадра в секундах")
+        render_frame = core.export_png if output == "png" else core.preview_frame
+        return render_frame(source, float(seconds), zoom, background)
     name = time.strftime("studio-%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:12]
-    return core.render_variant(str(directory), name=name, zoom=zoom, sound=sound,
+    return core.render_variant(str(directory), master=master, name=name, zoom=zoom, sound=sound,
                                preset=preset, volume=volume, background=background)
 
 
@@ -89,7 +184,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._local():
             return self._json(403, {"error": "Use the local Studio origin"})
-        if self.path not in ("/api/render", "/api/folders", "/api/choose"):
+        if self.path not in ("/api/render", "/api/preview", "/api/png", "/api/folders", "/api/choose",
+                             "/api/browse", "/api/select-video"):
             return self._json(404, {"error": "Unknown endpoint"})
         if self.headers.get_content_type() != "application/json":
             return self._json(415, {"error": "Expected application/json"})
@@ -103,25 +199,43 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/choose":
             if sys.platform != "darwin":
                 return self._json(400, {"error": "Введите полный путь вручную"})
-            command = "choose file of type {\"public.png\", \"public.jpeg\"}" if data == {"image": True} else "choose folder"
+            if data == {"video": True}:
+                command = 'choose file of type {"public.mpeg-4"}'
+            elif data == {"image": True}:
+                command = 'choose file of type {"public.png", "public.jpeg"}'
+            else:
+                command = "choose folder"
             result = subprocess.run(["osascript", "-e", f"POSIX path of ({command})"],
                                     capture_output=True, text=True)
             return self._json(200, {"path": result.stdout.strip() if not result.returncode else None})
-        if not RENDER_LOCK.acquire(blocking=False):
-            return self._json(409, {"error": "Render already in progress"})
         try:
-            if self.path == "/api/folders":
-                if not isinstance(data, dict) or set(data) - {"runs", "exports"}:
-                    raise ValueError("Expected runs or exports")
-                return self._json(200, folders.set_folders(**data))
-            recipe = render_request(data)
-        except ValueError as exc:
-            return self._json(400, {"error": str(exc)})
+            if self.path == "/api/select-video":
+                return self._json(200, select_video(data))
+            if self.path == "/api/browse":
+                return self._json(200, browse(data))
+            if self.path in ("/api/preview", "/api/png"):
+                output = self.path.removeprefix("/api/")
+                image = render_request(data, output=output)
+                png = output == "png" or data.get("background") == "transparent"
+                return self._send(200, image, "image/png" if png else "image/jpeg")
+            if not RENDER_LOCK.acquire(blocking=False):
+                return self._json(409, {"error": "Render already in progress"})
+            try:
+                if self.path == "/api/folders":
+                    if not isinstance(data, dict) or set(data) - {"runs", "exports"}:
+                        raise ValueError("Expected runs or exports")
+                    result = folders.set_folders(**data)
+                else:
+                    result = render_request(data)
+            finally:
+                RENDER_LOCK.release()
+            self._json(200, result)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except (ValueError, FileNotFoundError) as exc:
+            self._json(400, {"error": str(exc)})
         except Exception as exc:
-            return self._json(500, {"error": str(exc)})
-        finally:
-            RENDER_LOCK.release()
-        self._json(200, recipe)
+            self._json(500, {"error": str(exc)})
 
     def do_HEAD(self):
         self.do_GET()
@@ -133,6 +247,12 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         if path in ("/", "/index.html"):
             self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+        elif path in ASSETS:
+            try:
+                body = PAGE.with_name(path[1:]).read_bytes()
+            except FileNotFoundError:
+                return self._send(404, b"not found")
+            self._send(200, body, ASSETS[path])
         elif path == "/api/folders":
             self._json(200, {**folders.get_folders(), "picker": sys.platform == "darwin"})
         elif path == "/api/sound":
@@ -152,16 +272,22 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/doctor":
             import doctor
             self._json(200, doctor.check())
-        elif path == "/media":
-            value = urllib.parse.parse_qs(parsed.query).get("p", [""])[0]
+        elif path == "/media" or path.startswith("/selected/"):
             try:
-                file_path = Path(value).resolve(strict=True)
-                roots = (core.runs_root(), core.exports_root())
-                if not any(file_path.is_relative_to(root.resolve()) for root in roots):
-                    return self._send(404, b"not found")
+                identity = None
+                if path.startswith("/selected/"):
+                    file_path, identity = selected_video(path.removeprefix("/selected/"))
+                else:
+                    value = urllib.parse.parse_qs(parsed.query).get("p", [""])[0]
+                    file_path = Path(value).resolve(strict=True)
+                    roots = (core.runs_root(), core.exports_root())
+                    if not any(file_path.is_relative_to(root.resolve()) for root in roots):
+                        return self._send(404, b"not found")
                 if file_path.suffix.lower() not in (".mp4", ".png", ".jpg", ".jpeg", ".gif") or not file_path.is_file():
                     return self._send(404, b"not found")
                 with file_path.open("rb") as stream:
+                    if identity is not None and video_identity(os.fstat(stream.fileno())) != identity:
+                        return self._send(404, b"not found")
                     self._stream_file(stream)
             except (BrokenPipeError, ConnectionResetError):
                 pass

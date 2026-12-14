@@ -199,7 +199,7 @@ def list_runs() -> list[dict]:
             vids.append({"id": rel, "path": str(p), "sha256": digest,
                          "size_mb": round(stat.st_size / 1048576, 2),
                          "duration": round(info["duration"], 3), "frames": info["frames"],
-                         "audio": info["audio"], "resolution": f'{info["width"]}x{info["height"]}'})
+                         "fps": info.get("fps"), "audio": info["audio"], "resolution": f'{info["width"]}x{info["height"]}'})
         out.append({"run_id": d.name, "dir": str(d), "status": r.get("status"), "next_step": r.get("next_step"),
                     "app_path": r.get("app_path"), "simulator": r.get("simulator"),
                     "story": story.get("context", ""), "scenario_id": sc.get("scenario_id"),
@@ -277,28 +277,48 @@ def zoom_state(segs, t):
     return 1.0, 960.0, 960.0
 
 
-def background_image(spec: str) -> Image.Image:
-    """Prepare a delivery-size RGB canvas, with centered cover for image files."""
+def background_image(spec: str, *, preserve_alpha: bool = False) -> Image.Image:
+    """Prepare a delivery-size canvas, with centered cover for image files."""
+    if preserve_alpha and spec == "transparent":
+        return Image.new("RGBA", (W, H))
     if not isinstance(spec, str) or not spec:
         raise ValueError("Expected a color, gradient or absolute image path")
-    if re.fullmatch(r"#[0-9a-fA-F]{6}(:#[0-9a-fA-F]{6})?", spec):
-        colors = [ImageColor.getrgb(c) for c in spec.split(":")]
-        if len(colors) == 1:
-            return Image.new("RGB", (W, H), colors[0])
-        rows = np.linspace(colors[0], colors[1], H).round().astype(np.uint8)
-        return Image.fromarray(rows[:, None, :]).resize((W, H), Image.Resampling.NEAREST)
+    color = r"#[0-9a-fA-F]{6}"
+    if re.fullmatch(color, spec):
+        return Image.new("RGB", (W, H), ImageColor.getrgb(spec))
+    gradient = re.fullmatch(rf"({color}):({color})(?:@([+-]?[0-9]+(?:[.][0-9]+)?))?", spec)
+    if gradient:
+        first, last, degrees = gradient.groups()
+        angle = math.radians(float(degrees or 180) % 360)
+        if not math.isfinite(angle):
+            raise ValueError("Invalid gradient angle")
+        # CSS projects the corners onto an axis clockwise from up.
+        dx, dy = round(math.sin(angle), 12), round(-math.cos(angle), 12)
+        x = np.arange(W, dtype=np.float32) * dx
+        y = np.arange(H, dtype=np.float32) * dy
+        position = y[:, None] + x
+        position -= position.min()
+        position /= position.max()
+        start = ImageColor.getrgb(first)
+        stop = ImageColor.getrgb(last)
+        pixels = np.empty((H, W, 3), dtype=np.uint8)
+        for i, (a, b) in enumerate(zip(start, stop)):
+            pixels[:, :, i] = np.rint(a + (b - a) * position)
+        return Image.fromarray(pixels)
     path = Path(spec)
     if not path.is_absolute() or not path.is_file():
-        raise ValueError("Expected #RRGGBB, #RRGGBB:#RRGGBB or an absolute PNG/JPEG path")
+        raise ValueError("Expected #RRGGBB, #RRGGBB:#RRGGBB[@angle] or an absolute PNG/JPEG path")
     with Image.open(path, formats=("PNG", "JPEG")) as source:
         oriented = ImageOps.exif_transpose(source)
         fitted = ImageOps.fit(oriented.convert("RGBA"), (W, H), method=Image.Resampling.LANCZOS)
+        if preserve_alpha and source.format == "PNG":
+            return fitted
         base = Image.new("RGB", (W, H), "black")
         base.paste(fitted, mask=fitted.getchannel("A"))
         return base
 
 
-def prepare_stage(master: Path, background: str):
+def prepare_stage(master: Path, background: str, *, preserve_alpha: bool = False):
     """Precompose static hardware once. Only the masked screen changes per frame."""
     if master.name != "showtime.mp4":
         raise ValueError("Background replacement requires a stationary showtime.mp4 master")
@@ -324,7 +344,7 @@ def prepare_stage(master: Path, background: str):
     x, y, x2, y2 = screen
     if not (left <= x < x2 <= right and top <= y < y2 <= bottom):
         raise ValueError("Screen must fit inside the device")
-    canvas = background_image(background)
+    canvas = background_image(background, preserve_alpha=preserve_alpha)
     with Image.open(stage / "device-layer.png", formats=("PNG",)) as layer:
         if layer.size != (W, H) or layer.mode != "RGBA":
             raise ValueError("Device layer must match the canvas and contain alpha")
@@ -332,7 +352,11 @@ def prepare_stage(master: Path, background: str):
         box = alpha.getbbox()
         if not box or not (left <= box[0] and top <= box[1] and box[2] <= right and box[3] <= bottom):
             raise ValueError("Device layer does not match stage geometry")
-        canvas.paste(layer, mask=alpha)
+        if canvas.mode == "RGBA":
+            # Straight-alpha paste would multiply partially transparent edges twice.
+            canvas.alpha_composite(layer)
+        else:
+            canvas.paste(layer, mask=alpha)
     with Image.open(stage / "screen-mask.png", formats=("PNG",)) as source:
         if source.size != (x2 - x, y2 - y) or source.mode != "L" or not source.getbbox():
             raise ValueError("Screen mask does not match stage geometry")
@@ -340,11 +364,104 @@ def prepare_stage(master: Path, background: str):
     return canvas, screen, mask
 
 
+def _validate_master(info: dict) -> None:
+    if (info["width"], info["height"]) != (W, H) or Fraction(info["fps"]) != FPS:
+        raise ValueError(f"Camera and background effects require a {W}x{H} master at {FPS} fps")
+
+
+def _compose_frame(rgb: bytes, stage, camera) -> Image.Image:
+    """Use the same full-resolution composition for previews and video."""
+    image = Image.frombytes("RGB", (W, H), rgb)
+    if stage:
+        canvas, screen, mask = stage
+        live_screen = image.crop(screen)
+        image = canvas.copy()
+        if image.mode == "RGBA":
+            live_screen.putalpha(mask)
+            image.alpha_composite(live_screen, dest=screen[:2])
+        else:
+            image.paste(live_screen, screen, mask)
+    z, cx, cy = camera
+    if z > 1.000001:
+        half = W / (2 * z)
+        box = (cx - half, cy - half, cx + half, cy + half)
+        image = image.resize((W, H), Image.Resampling.LANCZOS, box=box)
+    return image
+
+
+@lru_cache(maxsize=4)
+def _decode_frame(master: Path, frame: int, fps: Fraction, standard: bool,
+                  size: int, mtime_ns: int, inode: int) -> bytes:
+    # Preserve original pixels for the compositor. Bound other sources before piping.
+    output = (["-f", "rawvideo", "-pix_fmt", "rgb24"] if standard else
+              ["-vf", "scale=min(880\\,iw):min(880\\,ih):force_original_aspect_ratio=decrease",
+               "-f", "image2pipe", "-c:v", "ppm"])
+    raw = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-ss", f"{float(frame / fps):.9f}", "-i", str(master),
+        "-map", "0:v:0", "-frames:v", "1", *output, "-"
+    ], timeout=15)
+    if not raw or (standard and len(raw) != W * H * 3):
+        raise ValueError("Could not decode preview frame")
+    return raw
+
+
+def _still_frame(master: Path, time_s: float, zoom: dict | None, background: str | None,
+                 *, full_size: bool) -> Image.Image:
+    """Decode once and apply the same stage and camera as the video renderer."""
+    if type(time_s) not in (int, float) or not math.isfinite(time_s) or time_s < 0:
+        raise ValueError("Preview time must be a non-negative number")
+    if zoom is not None and not isinstance(zoom, dict):
+        raise ValueError("Expected a zoom object or null")
+    stat = master.stat()
+    identity = (stat.st_size, stat.st_mtime_ns, stat.st_ino)
+    info, _ = _video_metadata(master, *identity)
+    fps = Fraction(info["fps"])
+    if fps <= 0:
+        raise ValueError("Invalid video frame rate")
+    standard = (info["width"], info["height"], fps) == (W, H, FPS)
+    duration = info["duration"]
+    count = info["frames"] or round(duration * fps)
+    frame = min(count - 1, int(min(time_s, duration) * fps + 1e-9))
+    if full_size or zoom is not None or background is not None:
+        _validate_master(info)
+    segments = []
+    if zoom is not None:
+        run = next((p for p in master.parents if (p / "run.json").is_file()), master.parent)
+        events = events_for_master(run, master)["events"]
+        segments = build_zoom_segments(events, duration, zoom)
+    stage = None
+    if background is not None:
+        stage = prepare_stage(master, background, preserve_alpha=full_size or background == "transparent")
+    data = _decode_frame(master, frame, fps, standard, *identity)
+    if not standard:
+        return Image.open(io.BytesIO(data), formats=("PPM",))
+    return _compose_frame(data, stage, zoom_state(segments, frame / FPS))
+
+
+def preview_frame(master: Path, time_s: float, zoom: dict | None, background: str | None) -> bytes:
+    """Return an 880 px preview as JPEG, or RGBA PNG for transparent cutouts."""
+    image = _still_frame(master, time_s, zoom, background, full_size=False)
+    image.thumbnail((880, 880), Image.Resampling.LANCZOS)
+    output = io.BytesIO()
+    if image.mode == "RGBA":
+        image.save(output, format="PNG", compress_level=2)
+    else:
+        image.save(output, format="JPEG", quality=91, subsampling=0)
+    return output.getvalue()
+
+
+def export_png(master: Path, time_s: float, zoom: dict | None, background: str | None) -> bytes:
+    """Return a full-resolution still, preserving alpha on transparent and PNG backgrounds."""
+    image = _still_frame(master, time_s, zoom, background, full_size=True)
+    output = io.BytesIO()
+    image.save(output, format="PNG")
+    return output.getvalue()
+
+
 def render_zoom_frames(master: Path, out: Path, events: list[dict], params: dict | None,
                        background: str | None = None) -> None:
     info = probe_video(master)
-    if (info["width"], info["height"]) != (W, H) or Fraction(info["fps"]) != FPS:
-        raise ValueError(f"Camera and background effects require a {W}x{H} master at {FPS} fps")
+    _validate_master(info)
     segs = build_zoom_segments(events, info["duration"], params) if params else []
     stage = prepare_stage(master, background) if background is not None else None
     ffmpeg = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-xerror"]
@@ -359,19 +476,9 @@ def render_zoom_frames(master: Path, out: Path, events: list[dict], params: dict
         while buf := dec.stdout.read(nbytes):
             if len(buf) != nbytes:
                 raise RuntimeError("incomplete decoded frame")
-            z, cx, cy = zoom_state(segs, frames / FPS)
-            if stage or z > 1.000001:
-                image = Image.frombytes("RGB", (W, H), buf)
-                if stage:
-                    canvas, screen, mask = stage
-                    image_screen = image.crop(screen)
-                    image = canvas.copy()
-                    image.paste(image_screen, screen, mask)
-                if z > 1.000001:
-                    half = W / (2 * z)
-                    box = (cx - half, cy - half, cx + half, cy + half)
-                    image = image.resize((W, H), Image.Resampling.LANCZOS, box=box)
-                buf = image.tobytes()
+            camera = zoom_state(segs, frames / FPS)
+            if stage or camera[0] > 1.000001:
+                buf = _compose_frame(buf, stage, camera).tobytes()
             enc.stdin.write(buf)
             frames += 1
     if dec.returncode or enc.returncode or not frames or info["frames"] not in (0, frames):
@@ -635,7 +742,7 @@ if __name__ == "__main__":
         ap.add_argument("--master", default=None)
         ap.add_argument("--name", default=None)
         ap.add_argument("--zoom", default=None, help="JSON object or 'none'")
-        ap.add_argument("--background", help="#RRGGBB, #RRGGBB:#RRGGBB or absolute path to PNG/JPEG")
+        ap.add_argument("--background", help="#RRGGBB, #RRGGBB:#RRGGBB[@angle] or absolute path to PNG/JPEG")
         ap.add_argument("--sound", action="store_true")
         ap.add_argument("--preset", choices=SOUND_PRESETS, default="soft")
         ap.add_argument("--volume", type=float, default=1.0, help="Linear gain from 0 to 1")

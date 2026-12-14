@@ -33,7 +33,7 @@ Setup uses uv when available and falls back to pip. Start opens or reuses the ga
 
 ## Choose folders
 
-Open **Папки** (Folders). Enter absolute paths to existing directories. On macOS you can also use the system folder picker.
+Open **Папки** (Folders) → **Обзор** (Browse). Navigate through the directories and choose the project folder. Repeat for the export folder, then click **Сохранить** (Save). You can also enter absolute paths to existing folders.
 
 - **Runs** can point to one project containing `run.json` or its parent containing several projects.
 - **Exports** should point to a separate writable folder. Studio groups variants by run ID inside it.
@@ -56,14 +56,21 @@ showtime-runs/
 
 For zoom or sound, Studio reads edited tap events from `artifacts.events` in `run.json`, then tries `edit2/events.json` and `edit/events.json`. The screen rectangle in `stage/geometry.json` maps taps onto the video. Keep those files with the master.
 
+## Open a standalone MP4 and prepare an AI task
+
+Click **Открыть MP4** (Open MP4) to select a local file outside a project. You can watch the clip and prepare instructions for an agent even if your library is empty. Rendering effects directly in Studio requires a showtime project.
+
+Open **Задание для ИИ** (AI task), choose **RU** or **EN**, then select a task. Check the local paths, edit the text and copy it to the clipboard. Studio sends nothing automatically. Paste the instructions into a chat with an agent that has access to the files. The clipboard contains only text.
+
 ## Make and compare a variant
 
-1. Select **Исходный проект** (Source project). For camera moves or background replacement, use a silent 1920 × 1920 master at 60 fps.
-2. Set **Приближение** (Zoom). Try 1.25× for a gentle close-up or 1× to leave the camera still. Under **Фокус** (Focus), choose `first-centered` to keep the first tap centered and follow later taps, `centered` to keep every close-up centered, or `target` to follow each tap.
+1. Select **Проект** (Project), then pick a project MP4 under **Исходник** (Source). Start with `showtime.mp4`. Zoom requires 1920 × 1920 video at 60 fps. If you use a different clip, check that the edited tap times match the footage.
+2. Adjust the zoom slider in **Камера** (Camera). Try 1.25× for a gentle close-up or 1× to leave the camera still. Under **Фокус** (Focus), choose `first-centered` to keep the first tap centered and follow later taps, `centered` to keep every close-up centered, or `target` to follow each tap.
 3. Under **Звук** (Sound), choose a preset and adjust volume. Try `soft` at 60%. Click **Прослушать** (Listen) to hear a sample before rendering. Studio replaces the soundtrack with synthesized stereo AAC when sound is enabled.
-4. To change the background, open **Фон** (Background). Pick a solid color, a vertical gradient, or enter the absolute path to a PNG or JPEG. Use a standard showtime master with a stationary phone and the original `stage/` geometry, device layer and screen mask. Studio crops the image around its center to fill the square canvas. Leave the background unchanged for footage with a moving phone.
-5. Click **Создать вариант** (Create variant). Each browser render gets a fresh filename. Use **Показать мастер** (Show master) to compare at the same playback time.
-6. Use **Скачать MP4** (Download MP4) for sharing. **Копировать ссылку** (Copy link) gives you a local preview link that includes the file path and works on this computer.
+4. To change the background, open **Фон** (Background). Background replacement requires `showtime.mp4`, a stationary phone and the original `stage/` geometry, device layer and screen mask. Choose a palette or type HEX values. For a gradient, set the CSS angle (0° up, 90° right, 135° down and right, 180° down). Use the swap button to reverse the colors. For an image, enter the absolute path to a PNG or JPEG. Studio crops the image around its center to fill the square canvas. Leave the background unchanged for footage with a moving phone.
+5. Switch to **Предпросмотр** (Preview). Move the time slider to see a frame with the current effects at a tap. Switch to **Видео** (Video) to play the selected file.
+6. Click **Создать вариант** (Create variant). Each browser render gets a fresh filename. Use **Показать мастер** (Show master) to compare at the same playback time.
+7. Use **Скачать MP4** (Download MP4) for sharing. **Копировать ссылку** (Copy link) gives you a local preview link that includes the file path and works on this computer.
 
 | Sound preset in the gallery | What you hear |
 | --- | --- |
@@ -72,6 +79,14 @@ For zoom or sound, Studio reads edited tap events from `artifacts.events` in `ru
 | Классический · `ui-click` | The original click and zoom effects |
 
 The export folder contains the MP4, a JSON recipe and, when audited, an `.audit.json` report. The delivery audit checks the video stream. For files with audio, Studio copies the video stream without re-encoding into a temporary MP4 and reports audio metadata separately. Listen to the result to judge timing and loudness.
+
+## Download a transparent frame
+
+1. Select the `showtime.mp4` file at the project root. Keep the same `stage/` files required for background replacement.
+2. Under **Фон** (Background), choose **Прозрачный** (Transparent). Switch to **Предпросмотр** (Preview), move the time slider to the desired frame and adjust the zoom if needed.
+3. Click **Скачать PNG** (Download PNG). The result is a single 1920 × 1920 RGBA image. The checkerboard appears only in the preview to mark transparent areas.
+
+For MP4 export, choose the original background, a color, a gradient or a photo.
 
 ## Connect an agent
 

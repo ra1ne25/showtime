@@ -1,0 +1,40 @@
+<dialog id="wizard">
+<div class="row"><h2>Новое видео</h2><button class="push" id="exitWizard">Закрыть</button></div>
+<div class="tabs" id="wizardTabs"><button id="createTab">Новый проект</button><button id="existingTab">Мои сценарии</button></div>
+<form id="briefForm">
+<h3>1. Симулятор iOS</h3>
+<div class="row"><select id="devices" aria-label="Симулятор" required></select><button type="button" id="reloadDevices">Обновить</button></div>
+<button type="button" id="boot" hidden>Запустить симулятор</button>
+<label>Приложение<input id="appSearch" type="search" placeholder="Имя или Bundle ID"></label>
+<select id="apps" required aria-label="Установленные приложения"></select>
+<small id="appId"></small>
+<details><summary>Папка исходного кода приложения, если есть</summary>
+<div class="row"><input type="text" id="appFolder" placeholder="/Users/…/my-app" aria-label="Папка исходного кода">
+<button type="button" id="pickCode">Обзор</button></div></details>
+<hr>
+<h3>2. Сценарий</h3>
+<label>Название проекта<input type="text" id="projectTitle" maxlength="80" required placeholder="Например, Итоги года"></label>
+<label>Что показать в видео<textarea id="scenario" required maxlength="2500" placeholder="С какого экрана начать? Куда нажать? Какой результат показать и на сколько секунд задержаться?"></textarea></label>
+<div class="row"><label>Кадрирование<select id="layout"><option value="full">Телефон целиком</option><option value="crop-top">Верх экрана</option><option value="crop-bottom">Низ экрана</option></select></label>
+<label>Лимит записи, с<input id="duration" type="number" min="5" max="180" value="30" required></label></div>
+<p id="destination" class="muted"></p>
+<button class="primary" id="saveBrief" disabled>Создать проект</button>
+</form>
+<div id="plans" hidden>
+<select id="saved" aria-label="Сохранённые сценарии"></select>
+<div id="plan" hidden>
+<p id="deviceSummary"></p>
+<p id="story"></p>
+<small id="planPath"></small>
+<h3>Передать агенту</h3>
+<p class="muted">Агент получит сценарий, приложение, симулятор и пути. Для автоматической постановки скопируйте задание и вставьте в чат с агентом.</p>
+<button id="sendBrief">Задание для ИИ</button>
+<hr>
+<h3>Записать черновик вручную</h3>
+<p class="muted">Откройте приложение и подготовьте первый экран. Начните запись и выполните сценарий в симуляторе. В MP4 попадёт весь экран выбранного симулятора, без микрофона. Запись остановится по лимиту или по кнопке.</p>
+<div class="row"><button id="launch">Открыть приложение</button><button class="primary" id="record">Начать запись</button></div>
+</div>
+</div>
+<div id="captureBar" hidden><div class="row"><strong id="elapsed"></strong><button class="push" id="stop">Остановить запись</button></div></div>
+<p id="progress" role="status"></p>
+</dialog>

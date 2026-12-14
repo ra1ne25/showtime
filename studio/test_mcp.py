@@ -3,6 +3,7 @@ import io
 import json
 import sys
 import unittest
+import tempfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
@@ -87,14 +88,28 @@ class ProtocolTest(unittest.TestCase):
                 self.assertEqual(render.call_args.kwargs, {
                     "sound": True, "preset": "soft", "volume": 1.0, "background": None, "audit": True, **options})
 
+    def test_png_export(self):
+        with tempfile.TemporaryDirectory() as folder:
+            run = (Path(folder) / "demo").resolve()
+            run.mkdir()
+            (run / "run.json").write_text("{}")
+            with patch("studio_core.exports_root", return_value=Path(folder) / "out"), \
+                    patch("studio_core.export_png", return_value=b"png") as png:
+                for bg in ["transparent", "#102030:#445566@35"]:
+                    result = invoke("export_png", {"run": str(run), "time": 1, "background": bg})
+                    file = Path(result["result"]["structuredContent"]["file"])
+                    self.assertEqual(file.read_bytes(), b"png")
+                    png.assert_called_with(run / "showtime.mp4", 1, None, bg)
+                self.assertIn("error", invoke("export_png", {"run": "demo", "time": -1}))
+
     def test_background_options(self):
         with patch("server.ensure_server", return_value="http://localhost/"), \
                 patch("studio_core.render_variant", return_value={"file": "ok.mp4"}) as render:
-            for value in ["#abc", "#ffffff:blue", "image.png", "/tmp/image.gif", False]:
+            for value in ["#abc", "#ffffff:blue", "#ffffff:#000000@bad", "image.png", "/tmp/image.gif", False]:
                 response = invoke("render_variant", {"run": "demo", "background": value})
                 self.assertEqual(response["error"]["code"], -32602)
             render.assert_not_called()
-            for value in ["#A0b1c2", "#102030:#ffffff", "/tmp/My image.PNG", "/tmp/a.JPEG", "/tmp/a.jpg"]:
+            for value in ["#A0b1c2", "#102030:#ffffff", "#123456:#ffffff@135", "/tmp/My image.PNG", "/tmp/a.JPEG", "/tmp/a.jpg"]:
                 response = invoke("render_variant", {"run": "demo", "background": value})
                 self.assertFalse(response["result"]["isError"])
                 self.assertEqual(render.call_args.kwargs["background"], value)

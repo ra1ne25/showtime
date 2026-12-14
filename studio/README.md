@@ -139,6 +139,7 @@ Tools:
 | `get_project` | Whole project state in one call: brief (including `data_policy`), status, next step, artifacts, videos, variants, recent activity, open notes and decisions. Start here. |
 | `project_log` | Write an event for the person: `run`, `message` (up to 500 characters) and `kind` (`info`, `progress`, `question`, `blocked`, `done`, `error`). Does not change status or approvals. |
 | `resolve_feedback` | Mark a note as handled: `run`, `id` (from `get_project`), optional `note` (up to 500 characters). |
+| `record_decision` | Keep what the person decided in chat: `run`, `topic` (`data_policy`, `acceptance`, `preference`), `summary`, `quote` (their words), `value` for `data_policy`, `file` for `acceptance`. Stored in `studio/decisions.json`, repeated in the continuation prompt. Not an approval. |
 
 Example call:
 

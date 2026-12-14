@@ -14,6 +14,7 @@ Exposes showtime post-production to agents:
   get_project        one call with the whole project state (start here)
   project_log        write an event into the project's activity feed
   resolve_feedback   mark a user note as handled
+  record_decision    keep what the user decided in chat, with the quote
 
 Run: python mcp_server.py   (needs numpy + pillow, see studio/requirements.txt)
 """
@@ -116,6 +117,16 @@ TOOLS += [
          "run": _RUN, "id": {"type": "string", "description": "Note id from get_project."},
          "note": {"type": "string", "description": "What you did, up to 500 characters."}},
          "required": ["run", "id"], "additionalProperties": False}},
+    {"name": "record_decision",
+     "description": "Save a decision the user made in chat so the next agent does not ask again: which account may be on screen, acceptance of a rendered file, or a lasting preference for this project. Quote the user's own words. It is not an approval and does not replace review_gate.py.",
+     "inputSchema": {"type": "object", "properties": {
+         "run": _RUN,
+         "topic": {"type": "string", "enum": ["data_policy", "acceptance", "preference"]},
+         "summary": {"type": "string", "description": "The decision in one sentence, up to 300 characters."},
+         "quote": {"type": "string", "description": "The user's words, verbatim, up to 500 characters."},
+         "value": {"type": "string", "enum": ["demo", "current"], "description": "data_policy only."},
+         "file": {"type": "string", "description": "acceptance only: the accepted file, relative to the project."}},
+         "required": ["run", "topic", "summary", "quote"], "additionalProperties": False}},
 ]
 
 
@@ -199,7 +210,7 @@ def call_tool(name: str, args: dict) -> dict:
                 raise ValueError(f"{key} must be an absolute path to an existing directory")
         return folders.set_folders(**args)
 
-    if name in ("list_projects", "get_project", "project_log", "resolve_feedback"):
+    if name in ("list_projects", "get_project", "project_log", "resolve_feedback", "record_decision"):
         import workspace
         if name == "list_projects":
             return {"projects": workspace.list_projects()}
@@ -207,6 +218,9 @@ def call_tool(name: str, args: dict) -> dict:
             return add_preview(workspace.state(args["run"]), project=args["run"])
         if name == "project_log":
             return workspace.log(args["run"], "agent", args["message"], args.get("kind", "info"))
+        if name == "record_decision":
+            return workspace.record_decision(args["run"], args["topic"], args["summary"], args["quote"],
+                                             args.get("value"), args.get("file"))
         return workspace.resolve_feedback(args["run"], args["id"], "agent", args.get("note"))
 
     import studio_core as core
@@ -282,7 +296,7 @@ def handle(msg) -> None:
             "protocolVersion": version,
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": "showtime-studio", "version": VERSION},
-            "instructions": "Post-production for showtime runs: springy tap-zoom camera, synthesized UI sounds, delivery audit and a local preview gallery (preview_url). Use doctor to check prerequisites. Share gallery_url after rendering. When you are handed a project, call get_project first, work inside that project folder, report progress with project_log and close the user's notes with resolve_feedback. Studio never creates approvals.",
+            "instructions": "Post-production for showtime runs: springy tap-zoom camera, synthesized UI sounds, delivery audit and a local preview gallery (preview_url). Use doctor to check prerequisites. Share gallery_url after rendering. When you are handed a project, call get_project first, work inside that project folder, report progress with project_log and close the user's notes with resolve_feedback, and save what the user decides in chat with record_decision. Studio never creates approvals.",
         }})
     elif method == "ping":
         send({"jsonrpc": "2.0", "id": mid, "result": {}})

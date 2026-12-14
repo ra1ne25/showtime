@@ -74,6 +74,34 @@ class WorkspaceTests(unittest.TestCase):
         workspace.log("studio-1", "user", "Попробуй ещё", "info")
         self.assertEqual(workspace.state("studio-1")["blocked"], "Опять нет доступа")
 
+    def test_decisions_survive_and_reach_the_next_agent(self):
+        (self.project / "showtime.mp4").write_bytes(b"video")
+        workspace.record_decision("studio-1", "data_policy", "Демо-аккаунт", "Демо", value="demo")
+        workspace.record_decision("studio-1", "data_policy", "Текущий аккаунт", "Снимай мой", value="current")
+        accepted = workspace.record_decision("studio-1", "acceptance", "Ролик принят", "Да, принимаю", file="showtime.mp4")
+        workspace.record_decision("studio-1", "preference", "Курсор оставить", "Оставляем курсор")
+        note = workspace.add_feedback("studio-1", "Всегда полный телефон", kind="decision")
+        workspace.resolve_feedback("studio-1", note["id"])
+        state = workspace.state("studio-1")
+        self.assertEqual([d["topic"] for d in state["decisions"]], ["data_policy", "acceptance", "preference"])
+        self.assertEqual(len(accepted["sha256"]), 64)
+        prompt = workspace.continue_prompt("studio-1")
+        for part in ("текущий аккаунт как есть", "Да, принимаю", "Оставляем курсор", "Всегда полный телефон", "не согласования"):
+            self.assertIn(part, prompt)
+        self.assertNotIn("Снимай демо", prompt)
+
+    def test_decisions_need_a_quote_and_stay_inside_the_project(self):
+        (self.root / "outside.mp4").write_bytes(b"x")
+        for kwargs in (dict(topic="data_policy", summary="s", quote="q"),
+                       dict(topic="preference", summary="s", quote=" "),
+                       dict(topic="preference", summary="s", quote="q", value="demo"),
+                       dict(topic="acceptance", summary="s", quote="q"),
+                       dict(topic="acceptance", summary="s", quote="q", file="../../outside.mp4"),
+                       dict(topic="approval", summary="s", quote="q")):
+            with self.assertRaises(ValueError, msg=kwargs):
+                workspace.record_decision("studio-1", **kwargs)
+        self.assertEqual(workspace.state("studio-1")["decisions"], [])
+
     def test_log_is_trimmed_and_corrupt_lines_are_ignored(self):
         journal = self.project / "studio" / "activity.jsonl"
         journal.parent.mkdir()

@@ -113,6 +113,8 @@ The agent writes short events with `project_log`, such as what it is doing, a qu
 
 Nothing depends on the previous chat. Call `get_project` from any MCP client, or request `prompt` through the API for a ready continue prompt. Paste it into the new agent. The agent moves the status with `scripts/showtime_run.py note`, writes events with `project_log` and closes notes with `resolve_feedback`.
 
+Decisions you make in chat (which account to show, whether the video is accepted, lasting preferences) are saved by the agent with `record_decision` together with your words. They live in `studio/decisions.json` and appear in the continue prompt. They are not approvals.
+
 ### 4. Leave a note at a moment in the video
 
 Open the video in the editor, stop on the frame, click **Замечание**, write the note and save: it is pinned to the frame and the project shows a «Кадр … — перейти» (jump to frame) link. General notes and decisions are written on the project page. Through the API send a `feedback` request with `kind: "note"`, the text, `at` in seconds and the video file name (for example `draft-….mp4`). The note stays `open` until an agent calls `resolve_feedback` or the person marks it `done` through `resolve`.

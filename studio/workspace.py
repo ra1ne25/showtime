@@ -4,9 +4,13 @@ Studio keeps its own files under <project>/studio/ (activity.jsonl, feedback.jso
 It never writes run.json (upstream owns that, see scripts/showtime_run.py) and never creates
 approvals: a decision typed by the person is stored as a quotable note that an agent may cite
 when it records the real approval with review_gate.py.
+
+Decisions the person gave an agent in chat (studio/decisions.json) are kept the same way:
+a verbatim quote with its topic, so the next agent does not ask again. They are not approvals.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -29,6 +33,8 @@ STAGES = ("planning", "preparing", "ready-to-record", "recorded", "editing", "re
 ACTORS = ("user", "studio", "agent")
 LOG_KINDS = ("info", "progress", "question", "blocked", "done", "error")
 FEEDBACK_KINDS = ("note", "decision")
+DECISION_TOPICS = ("data_policy", "acceptance", "preference")
+DECISION_LIMIT = 100
 MAX_TEXT = 2000
 LOG_LIMIT_BYTES = 512 * 1024
 LOG_KEEP = 500
@@ -170,6 +176,46 @@ def resolve_feedback(project_id: str, feedback_id: str, actor: str = "agent", no
     return item
 
 
+# ----------------------------------------------------------------------------- decisions
+def _decisions(path: Path) -> list[dict]:
+    items = _read_json(path / DIR / "decisions.json", [])
+    keys = ("id", "time", "topic", "summary", "quote")
+    return [i for i in items if isinstance(i, dict) and all(isinstance(i.get(k), str) for k in keys)] \
+        if isinstance(items, list) else []
+
+
+def record_decision(project_id: str, topic: str, summary: str, quote: str, value=None, file=None) -> dict:
+    """What the person decided, in their own words. A later data_policy or acceptance replaces the earlier one."""
+    if topic not in DECISION_TOPICS:
+        raise ValueError("topic must be one of " + ", ".join(DECISION_TOPICS))
+    item = {"id": uuid.uuid4().hex[:12], "time": _now(), "topic": topic,
+            "summary": _text(summary, "summary", 300), "quote": _text(quote, "quote", 500)}
+    if (topic == "data_policy") != (value is not None) or value not in (None, "demo", "current"):
+        raise ValueError("value is required for data_policy only: demo or current")
+    if (topic == "acceptance") != (file is not None):
+        raise ValueError("file is required for acceptance only")
+    path = project_dir(project_id)
+    if value:
+        item["value"] = value
+    if file is not None:
+        target = (path / _text(file, "file", 300)).resolve()
+        if path not in target.parents or not target.is_file():
+            raise ValueError("file must be an existing file inside the project")
+        digest = hashlib.sha256()
+        with target.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+        item.update(file=str(target.relative_to(path)), sha256=digest.hexdigest())
+    with _locked(path) as directory:
+        items = _decisions(path)
+        if topic != "preference":
+            items = [i for i in items if i["topic"] != topic]
+        items.append(item)
+        _write_json(directory / "decisions.json", items[-DECISION_LIMIT:])
+    log(project_id, "agent", f"Записано решение пользователя: {item['summary']}")
+    return item
+
+
 # ----------------------------------------------------------------------------- state
 def _videos(path: Path) -> list[dict]:
     found = []
@@ -220,6 +266,7 @@ def state(project_id: str) -> dict:
         "blocked": _blocked(entries),
         "activity": entries,
         "feedback": items,
+        "decisions": _decisions(path),
         "open_feedback": sum(i.get("status") == "open" for i in items),
         "updated": datetime.fromtimestamp((path / "run.json").stat().st_mtime).astimezone().isoformat(timespec="seconds"),
     }
@@ -268,7 +315,8 @@ def continue_prompt(project_id: str, lang: str = "ru") -> str:
     s = state(project_id)
     ru = lang == "ru"
     brief = s["brief"] or {}
-    policy = _POLICY.get(brief.get("data_policy"), _POLICY["ask"])[0 if ru else 1]
+    decided = next((d.get("value") for d in s["decisions"] if d["topic"] == "data_policy"), None)
+    policy = _POLICY.get(decided or brief.get("data_policy"), _POLICY["ask"])[0 if ru else 1]
     skill = str(core.SHOWTIME / "SKILL.md")
     open_items = [i for i in s["feedback"] if i.get("status") == "open"]
     def describe(item):
@@ -279,16 +327,22 @@ def continue_prompt(project_id: str, lang: str = "ru") -> str:
     notes = "\n".join(describe(i) for i in open_items) or ("- нет" if ru else "- none")
     recent = "\n".join(f"- {e.get('time', '')[11:19]} {e.get('actor')}: {e['message']}" for e in s["activity"][-5:]) \
         or ("- пусто" if ru else "- empty")
+    # Typed decisions stay listed after their note is closed; open ones are already above.
+    typed = [("- %s" % i["text"]) for i in s["feedback"] if i.get("kind") == "decision" and i.get("status") != "open"]
+    decisions = "\n".join(
+        ["- %s («%s»)" % (d["summary"], d["quote"]) + (" · %s, sha256 %s" % (d["file"], d["sha256"][:12]) if "sha256" in d else "")
+         for d in s["decisions"]] + typed) or ("- нет" if ru else "- none")
     blocked = (f"\nЗаблокировано: {s['blocked']}" if ru else f"\nBlocked: {s['blocked']}") if s["blocked"] else ""
     if ru:
         return (
             f"Продолжите видео-проект «{s['title']}».\n"
             f"Папка проекта: {s['path']}\nИнструкция showtime: {skill}\n\n"
             f"Статус: {s['status']} · следующий шаг: {s['next_step']}{blocked}\n"
-            f"{policy}\n\nОткрытые замечания пользователя:\n{notes}\n\nПоследние события:\n{recent}\n\n"
+            f"{policy}\n\nУже решено пользователем (не переспрашивайте; это не согласования):\n{decisions}\n\n"
+            f"Открытые замечания пользователя:\n{notes}\n\nПоследние события:\n{recent}\n\n"
             "Как работать:\n"
             "1. Вызовите MCP-инструмент get_project с этим проектом (или прочитайте run.json и studio-brief.json) и работайте внутри папки проекта.\n"
-            "2. Статус двигайте через scripts/showtime_run.py note, короткие события пишите через project_log, закрывайте замечания через resolve_feedback.\n"
+            "2. Статус двигайте через scripts/showtime_run.py note, короткие события пишите через project_log, решения пользователя из чата сохраняйте через record_decision, закрывайте замечания через resolve_feedback.\n"
             "3. Studio сам согласований не создаёт. Решение пользователя из замечаний можно процитировать дословно как источник "
             "(source: «Showtime Studio project», reference: id замечания), но запишите его через review_gate.py "
             "и только для показанной версии сценария (manifest_sha256). Нет решения для этой версии — спросите пользователя.\n"
@@ -297,10 +351,11 @@ def continue_prompt(project_id: str, lang: str = "ru") -> str:
         f"Continue the video project “{s['title']}”.\n"
         f"Project folder: {s['path']}\nShowtime instructions: {skill}\n\n"
         f"Status: {s['status']} · next step: {s['next_step']}{blocked}\n"
-        f"{policy}\n\nOpen notes from the user:\n{notes}\n\nRecent events:\n{recent}\n\n"
+        f"{policy}\n\nAlready decided by the user (do not ask again; these are not approvals):\n{decisions}\n\n"
+        f"Open notes from the user:\n{notes}\n\nRecent events:\n{recent}\n\n"
         "How to work:\n"
         "1. Call the MCP tool get_project for this project (or read run.json and studio-brief.json) and work inside the project folder.\n"
-        "2. Move the status with scripts/showtime_run.py note, write short events with project_log, close notes with resolve_feedback.\n"
+        "2. Move the status with scripts/showtime_run.py note, write short events with project_log, save what the user decides in chat with record_decision, close notes with resolve_feedback.\n"
         "3. Studio never creates approvals. A decision the user typed in a note may be cited verbatim as provenance "
         "(source: “Showtime Studio project”, reference: the note id), but record it with review_gate.py and only for "
         "the scenario version that was shown (manifest_sha256). If there is no decision for this version, ask the user.\n"

@@ -22,4 +22,5 @@ First release of Showtime Studio.
 - Project page in the gallery (**Проекты**, or `?project=<id>`): stage stepper, next step, blocker banner, files, event feed, notes pinned to a video time, decisions in the person's own words and **Продолжить с ИИ** (RU/EN prompt). It refreshes every 4 seconds. The wizard opens it after **Создать проект** and asks **Данные в кадре**.
 - Brief field `data_policy` (`demo`, `current` or `ask`) says which account data may appear on screen. Without it, the project is treated as `ask`.
 - MCP tools `list_projects`, `get_project` (start here), `project_log` (`info`, `progress`, `question`, `blocked`, `done`, `error`) and `resolve_feedback`. Studio never creates approvals.
+- MCP tool `record_decision`: decisions the person made in chat (data account, accepted file with its SHA-256, project preferences) are kept with their quote and shown in the continuation prompt, together with typed decisions that were already closed.
 - The ffmpeg shim finds the real `ffmpeg` on PATH when it runs. Its script no longer contains a machine path.

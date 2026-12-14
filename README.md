@@ -18,3 +18,10 @@ The agent follows your scenario in iOS Simulator while the scripts record the sc
 2. Open your app project in your AI agent. For example, ask “Use `~/showtime/SKILL.md` to record how I save a note.”
 3. Choose whether to show the whole phone or just the top or bottom of the screen.
 4. Approve the scenario. The agent prepares, records, and checks your demo, then sends the finished MP4.
+
+## Studio add-on (this fork)
+
+This fork adds [`studio/`](studio/README.md): an optional post-production layer on top of the
+showtime pipeline — a springy tap-zoom camera, synthesized UI sound design, a delivery audit
+wrapper and a local preview gallery, exposed to agents as an MCP server (`studio/mcp_server.py`).
+Upstream showtime files are unchanged.

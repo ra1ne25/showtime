@@ -452,7 +452,7 @@ def render(args, config, directory):
     ]
     if stage_taps:
         filters += ["[screen0][2:v]alphamerge[masked]",
-                    f"[1:v][masked]overlay={sx}:{sy}:shortest=1[scene]",
+                    f"[1:v][masked]overlay={sx}:{sy}:shortest=1:format=rgb[scene]",
                     "[scene][3:v]overlay=0:0:shortest=1,format=rgba[clean]",
                     f"color=c=black@0.0:s={config['canvas']['width']}x{config['canvas']['height']}:r={fps}:d={duration},format=rgba[tapcanvas0]"]
     event_report = []
@@ -522,7 +522,7 @@ def render(args, config, directory):
             filters += [f"[clean][tapcanvas{len(taps)}]overlay=0:0:shortest=1:format=auto,format=yuv420p[out]"]
     else:
         filters += [f"[screen{len(taps)}][2:v]alphamerge[masked]",
-                    f"[1:v][masked]overlay={sx}:{sy}:shortest=1[scene]",
+                    f"[1:v][masked]overlay={sx}:{sy}:shortest=1:format=rgb[scene]",
                     "[scene][3:v]overlay=0:0:shortest=1,format=yuv420p[out]"]
     graph = directory / "last-render.ffgraph"
     graph.write_text(";\n".join(filters)+"\n")

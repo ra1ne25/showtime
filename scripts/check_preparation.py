@@ -35,6 +35,11 @@ def _file_entry(entry):
     return entry["path"], entry["sha256"]
 
 
+def _caret_exception(value):
+    """The user's own recorded choice to keep the caret; never inferred."""
+    return isinstance(value, dict) and all(_text(value.get(k)) for k in ("source", "reference", "quote"))
+
+
 def _positive(value, label):
     try:
         valid = type(value) in (int, float) and math.isfinite(value) and value > 0
@@ -122,9 +127,12 @@ def check_preparation(manifest_path):
             if check.get("visible_keypresses") is not False:
                 raise ValueError("For character_typing, watch the entire typing sequence. "
                                  "Set visible_keypresses to false only if the keys show no highlights, popups, or touch rings.")
-            if check.get("visible_caret_during_typing") is not False:
+            caret = check.get("visible_caret_during_typing")
+            if caret is not False and not (caret is True and _caret_exception(check.get("caret_exception"))):
                 raise ValueError("For character_typing, verify that the insertion caret stays hidden "
-                                 "from the first through the last character, then set visible_caret_during_typing to false.")
+                                 "from the first through the last character, then set visible_caret_during_typing to false. "
+                                 "A caret the user chose to keep visible needs visible_caret_during_typing: true and "
+                                 "caret_exception {source, reference, quote} recording that decision.")
         evidence = check.get("evidence")
         if not isinstance(evidence, list) or (status == "ready" and not evidence):
             raise ValueError(f"{name} needs an evidence list. A ready check needs at least one file.")

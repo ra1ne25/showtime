@@ -42,7 +42,7 @@ The 1920 × 1920 RGBA image preserves transparency. The checkerboard appears onl
 
 Use **Новое видео** to create a video from scratch: choose a simulator (boot it if needed),
 pick an installed app, describe the scenario, framing and recording limit, and create a Studio project.
-**Мои сценарии** reopens saved briefs. **Открыть приложение** launches the app and **Начать запись**
+**Мои сценарии** reopens saved briefs. **Открыть приложение** launches the app (opens Simulator.app for the UDID, or on Xcode 27 Device Hub via `devices://device/open?id=<UDID>`) and **Начать запись**
 records a manual draft of the whole simulator screen (with a warning, live timer and Stop button that
 stays available after closing the dialog or reloading the page; auto-stop at the limit). The draft
 `draft-*.mp4` is a rough draft, not an approved showtime take. **Задание для ИИ** on a saved scenario

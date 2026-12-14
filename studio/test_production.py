@@ -58,9 +58,22 @@ class ProductionTests(unittest.TestCase):
         self.assertIn(["xcrun", "simctl", "launch", "phone", "org.example"], calls)
         self.capture.start.assert_not_called()
 
-    def test_launch_succeeds_headless_without_simulator_app(self):
+    def test_launch_opens_xcode27_device_hub_deep_link(self):
         run, calls = self.fake_run()
-        with patch("production.subprocess.run", side_effect=run), patch("production.Path.is_dir", return_value=False):
+        with patch("production.subprocess.run", side_effect=run), \
+                patch("production.simulator_app", return_value=None), \
+                patch("production.device_hub_app", return_value="/Applications/Xcode.app/Contents/Applications/DeviceHub.app"):
+            outcome = production.dispatch("launch", {"id": "demo"})
+        self.assertEqual(outcome, {"launched": True, "window": True})
+        self.assertIn(["open", "devices://device/open?id=phone"], calls)
+        self.assertIn(["xcrun", "simctl", "launch", "phone", "org.example"], calls)
+        self.assertFalse(any("Simulator.app" in " ".join(c) for c in calls))
+
+    def test_launch_succeeds_headless_without_simulator_apps(self):
+        run, calls = self.fake_run()
+        with patch("production.subprocess.run", side_effect=run), \
+                patch("production.simulator_app", return_value=None), \
+                patch("production.device_hub_app", return_value=None):
             outcome = production.dispatch("launch", {"id": "demo"})
         self.assertEqual(outcome, {"launched": True, "window": False})
         self.assertFalse(any(c[0] == "open" for c in calls))

@@ -19,30 +19,56 @@ def _run(command, timeout=30):
         raise RuntimeError(f"Команда {command[0]} не ответила за {timeout} с") from exc
 
 
-def simulator_app() -> str | None:
-    """Locate Simulator.app belonging to the active Xcode (xcode-select -p).
-
-    Xcode 27 may ship without Simulator.app at all (the simulator stays usable
-    headlessly through simctl and DeviceHub). Return None in that case.
-    """
+def _developer_dir() -> Path | None:
     try:
         result = _run(["xcode-select", "-p"], 10)
     except (ValueError, RuntimeError):
         return None
     if result.returncode or not result.stdout.strip():
         return None
-    candidate = Path(result.stdout.strip()) / "Applications" / "Simulator.app"
+    return Path(result.stdout.strip())
+
+
+def simulator_app() -> str | None:
+    """Locate Simulator.app belonging to the active Xcode (Xcode 26 and earlier)."""
+    developer = _developer_dir()
+    if developer is None:
+        return None
+    candidate = developer / "Applications" / "Simulator.app"
     return str(candidate) if candidate.is_dir() else None
 
 
-def open_window(device: str) -> bool:
-    """Show the simulator window for the selected UDID when Simulator.app exists."""
+def device_hub_app() -> str | None:
+    """Locate DeviceHub.app belonging to the active Xcode (Xcode 27 replaces Simulator.app)."""
+    developer = _developer_dir()
+    if developer is None:
+        return None
+    for candidate in (developer / "Applications" / "DeviceHub.app",
+                      developer / ".." / "Applications" / "DeviceHub.app"):
+        if candidate.is_dir():
+            return str(candidate.resolve())
+    return None
+
+
+def window_command(device: str) -> list[str] | None:
+    """Command that brings the selected UDID to the front in Simulator or Device Hub."""
     app = simulator_app()
-    if not app:
+    if app:
+        return ["open", "-a", app, "--args", "-CurrentDeviceUDID", device]
+    if device_hub_app():
+        # Xcode 27 deep link documented by Expo CLI and Device Hub usage.
+        return ["open", f"devices://device/open?id={device}"]
+    return None
+
+
+def open_window(device: str) -> bool:
+    """Show the simulator window for the selected UDID (Simulator.app or Xcode 27 Device Hub)."""
+    command = window_command(device)
+    if not command:
         return False
-    result = _run(["open", "-a", app, "--args", "-CurrentDeviceUDID", device])
+    result = _run(command)
     if result.returncode:
-        raise ValueError(result.stderr.strip() or "Не удалось открыть окно Simulator")
+        raise ValueError(result.stderr.strip() or "Не удалось открыть окно симулятора")
     return True
 
 

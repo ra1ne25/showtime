@@ -89,7 +89,7 @@ A project is one folder (run) in the runs folder. Everything about it lives ther
 
 Status moves in this order: `planning` → `preparing` → `ready-to-record` → `recorded` → `editing` → `rendered` → `delivered`.
 
-Open **Проекты** in the header to see every project, or open one by link: `http://127.0.0.1:8765/?project=<id>`. The project page shows the stage stepper, the next step, a blocker banner, files (click a video to open it in the gallery), the event feed, notes and a form for new ones, and **Продолжить с ИИ**, which builds a ready prompt in RU or EN. It refreshes every 4 seconds while it is open. The same data is available to agents through MCP tools and to scripts through the local API: JSON `POST` requests from this computer only, at `/api/workspace/<action>`.
+The gallery opens on the project home: one card per project with its status, a progress bar, the next step, open notes and the last event, plus a **+ Новое видео** card and a search box. **Медиатека** in the header (or **Медиатека и варианты**) switches to the library of videos and variants, and **Проекты** or the Showtime Studio title brings you back. Open a project from its card, or by link: `http://127.0.0.1:8765/?project=<id>`. The project page shows the stage stepper, the next step, a blocker banner, files (click a video to open it in the gallery), the event feed, notes and a form for new ones, and **Продолжить с ИИ**, which builds a ready prompt in RU or EN. It refreshes every 4 seconds while it is open. The same data is available to agents through MCP tools and to scripts through the local API: JSON `POST` requests from this computer only, at `/api/workspace/<action>`.
 
 | Action | Body | Result |
 | --- | --- | --- |

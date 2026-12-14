@@ -8,10 +8,17 @@
 <script defer src="/gallery.js"></script>
 <header>
 <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="#c2f780" rx="9"/><path d="M9 9v14l10-7zM21 9v14" stroke="#171c11" fill="#171c11" stroke-width="2"/></svg>
-<strong>Showtime Studio</strong>
-<button id="newVideo">Новое видео</button><button id="openProjects">Проекты</button><button class="push" id="agent">Задание для ИИ</button><button class="row" id="folders"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 7V5q0-2 2-2h5l3 3h8q2 0 2 2v10q0 2-2 2H4q-2 0-2-2ZM2 10h20"/></svg>Папки</button>
+<strong id="homeLink" role="link" tabindex="0" title="К проектам">Showtime Studio</strong>
+<button id="newVideo">Новое видео</button><button id="openProjects">Проекты</button><button id="openLibrary">Медиатека</button><button class="push" id="agent">Задание для ИИ</button><button class="row" id="folders"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 7V5q0-2 2-2h5l3 3h8q2 0 2 2v10q0 2-2 2H4q-2 0-2-2ZM2 10h20"/></svg>Папки</button>
 <button id="diagnose">Диагностика</button>
 </header>
+<section id="homeScreen" hidden aria-labelledby="homeTitle">
+<div class="home-bar"><h1 id="homeTitle">Проекты</h1>
+<input type="search" id="homeFilter" placeholder="Поиск по проектам" aria-label="Поиск по проектам">
+<button id="homeLibrary">Медиатека и варианты</button></div>
+<p id="homeState" role="status"></p>
+<div id="homeGrid"></div>
+</section>
 <main>
 <nav aria-label="Медиатека">
 <h2>Медиатека <small id="count"></small></h2>
@@ -162,12 +169,6 @@
 </div>
 </div>
 <p id="progress" role="status"></p>
-</dialog>
-<dialog id="projects" aria-labelledby="projectsTitle">
-<div class="row"><h2 id="projectsTitle">Проекты</h2><button class="push" id="closeProjects">Закрыть</button></div>
-<p class="muted">Проекты Studio в общей папке. Откройте проект, чтобы увидеть, что делает ИИ-агент, и оставить замечания.</p>
-<p id="projectsState" role="status"></p>
-<div id="projectList"></div>
 </dialog>
 <dialog id="projectPage" aria-labelledby="pjTitle">
 <div class="row"><small id="pjId"></small><button class="push" id="pjClose">Закрыть</button></div>

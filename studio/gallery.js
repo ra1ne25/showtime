@@ -94,7 +94,7 @@ function select(v,keep=false){
     v.sound_preset&&v.sound_preset+' '+Math.round((v.volume??1)*100)+'%',v.background&&'Фон '+v.background.split('/').pop(),v.size_mb&&v.size_mb+' МБ'].filter(Boolean).join('  ·  ')
   $('spec').className=v.audit_passed===false?'bad':'muted'
   $('link').hidden=Boolean(v.external)
-  if(!$('projectPage').open) history.replaceState(null,'',v.external?location.pathname:'?'+new URLSearchParams({video:v.path}))
+  if(!$('projectPage').open&&screen==='library') history.replaceState(null,'',v.external?location.pathname:'?'+new URLSearchParams({video:v.path}))
   library()
 }
 async function refresh(target){
@@ -816,47 +816,93 @@ const fileName=p=>String(p).split(/[\\/]/).pop()
 const emptyNote=text=>{const p=document.createElement('p');p.className='muted';p.textContent=text;return p}
 const statusLabel=s=>STATUS_LABELS[s]||s||'Без статуса'
 
-async function openProjects(){
-  if(!$('projects').open)$('projects').showModal()
-  $('projectsState').textContent='Читаем проекты…'
-  $('projectsState').className=''
-  $('projectList').replaceChildren()
-  try{
-    const list=await workspace('list')
-    $('projectsState').textContent=list.length?'':'Проектов пока нет. Создайте видео через «Новое видео» или проверьте папку проектов в «Папки».'
-    $('projectList').replaceChildren(...list.map(projectRow))
-  }catch(error){
-    $('projectsState').textContent=error.message
-    $('projectsState').className='bad'
-  }
+let screen='library',homeKey=''
+const STAGE_ORDER=Object.keys(STATUS_LABELS)
+function setView(name){
+  screen=name
+  $('homeScreen').hidden=name!=='home'
+  document.querySelector('main').hidden=name!=='library'
+  if(name==='home'){
+    if(!$('projectPage').open)history.replaceState(null,'',location.pathname)
+    homeKey=''
+    loadHome()
+  }else if(current&&!$('projectPage').open)history.replaceState(null,'',viewUrl())
 }
-function projectRow(project){
-  const row=button('',()=>{$('projects').close();openProjectPage(project.id)})
-  row.className='project-row'
+function projectCard(project){
+  const card=button('',()=>openProjectPage(project.id))
+  card.className='home-card'
   const title=document.createElement('strong')
   title.textContent=project.title
   const chip=document.createElement('span')
   chip.className='chip'
   chip.textContent=statusLabel(project.status)
-  row.append(title,chip)
+  const stage=STAGE_ORDER.indexOf(project.status)
+  const bar=document.createElement('span')
+  bar.className='bar-stages'
+  bar.setAttribute('role','img')
+  bar.setAttribute('aria-label',stage<0?'Стадия не указана':'Стадия '+(stage+1)+' из '+STAGE_ORDER.length)
+  for(let i=0;i<STAGE_ORDER.length;i++){
+    const part=document.createElement('i')
+    if(i<=stage)part.className='on'
+    bar.append(part)
+  }
+  const next=document.createElement('small')
+  next.className='next'
+  next.textContent=project.next_step||'Шаг не указан'
+  const foot=document.createElement('span')
+  foot.className='home-foot'
+  const when=document.createElement('small')
+  when.textContent=dateTime(project.last_activity||project.updated)||''
+  foot.append(when)
   if(project.open_feedback>0){
     const badge=document.createElement('span')
     badge.className='badge'
     badge.textContent=project.open_feedback+' '+plural(project.open_feedback,'замечание','замечания','замечаний')
-    row.append(badge)
+    foot.prepend(badge)
   }
-  const next=document.createElement('small')
-  next.textContent='Дальше: '+(project.next_step||'шаг не указан')
-  const last=document.createElement('small')
-  last.textContent='Последнее событие: '+(dateTime(project.last_activity||project.updated)||'—')
-  row.append(next,last)
-  return row
+  if(!project.studio){
+    const tag=document.createElement('small')
+    tag.textContent='из showtime'
+    foot.append(tag)
+  }
+  card.append(chip,title,bar,next,foot)
+  return card
 }
-$('openProjects').onclick=openProjects
-$('closeProjects').onclick=()=>$('projects').close()
+async function loadHome(){
+  if(screen!=='home')return
+  try{
+    const list=await workspace('list')
+    const query=$('homeFilter').value.trim().toLowerCase()
+    const shown=list.filter(p=>(p.title+' '+p.id).toLowerCase().includes(query))
+      .sort((a,b)=>String(b.last_activity||b.updated).localeCompare(String(a.last_activity||a.updated)))
+    const key=JSON.stringify([shown,query])
+    $('homeState').className=''
+    $('homeState').textContent=list.length?(shown.length?'':'Нет совпадений'):'Проектов пока нет. Создайте первый кнопкой «Новое видео» или проверьте папку проектов в «Папки».'
+    if(key===homeKey)return
+    homeKey=key
+    const create=button('',()=>$('newVideo').click())
+    create.className='home-card create'
+    const plus=document.createElement('strong')
+    plus.textContent='+ Новое видео'
+    const hint=document.createElement('small')
+    hint.textContent='Выберите симулятор и приложение, опишите сценарий и передайте ИИ'
+    create.append(plus,hint)
+    $('homeGrid').replaceChildren(create,...shown.map(projectCard))
+  }catch(error){
+    $('homeState').textContent=error.message
+    $('homeState').className='bad'
+  }
+}
+setInterval(()=>{if(screen==='home'&&!document.hidden&&!$('projectPage').open)loadHome()},4000)
+$('homeFilter').oninput=()=>loadHome()
+$('openProjects').onclick=()=>setView('home')
+$('homeLink').onclick=()=>setView('home')
+$('homeLink').onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();setView('home')}}
+$('openLibrary').onclick=()=>setView('library')
+$('homeLibrary').onclick=()=>setView('library')
 
 function viewUrl(){
-  return current&&!current.external?'?'+new URLSearchParams({video:current.path}):location.pathname
+  return screen==='library'&&current&&!current.external?'?'+new URLSearchParams({video:current.path}):location.pathname
 }
 function setPageState(text,bad=false){
   $('pjState').textContent=text
@@ -929,7 +975,7 @@ function renderFiles(d){
 }
 function fileButton(name,note,path){
   const item=videos.find(v=>v.path===path)
-  const row=button(name,()=>{$('projectPage').close();select(item)})
+  const row=button(name,()=>{$('projectPage').close();setView('library');select(item)})
   row.disabled=!item
   row.title=item?path:'Этого файла нет в медиатеке Studio. Откройте его кнопкой «Открыть MP4».'
   const small=document.createElement('small')
@@ -1039,4 +1085,5 @@ $('openProject').onclick=()=>{
   openProjectPage(activePlan.id)
 }
 const deepProject=new URLSearchParams(location.search).get('project')
+if(!initial)setView('home')
 if(deepProject)openProjectPage(deepProject)

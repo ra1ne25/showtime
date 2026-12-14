@@ -57,7 +57,7 @@ then edit and copy the prompt to your agent. Studio sends nothing automatically.
 
 A **project** is one folder (run) in the runs folder. It holds `run.json` (status and next step, written by upstream
 `scripts/showtime_run.py`), `studio-brief.json`, `draft-*.mp4`, `studio/activity.jsonl` and `studio/feedback.json`. People and
-agents work in the same folder. Open **Проекты** (or `?project=<id>`) for the project page: status, events, notes pinned to a video time and **Продолжить с ИИ**. Scenarios are in [GUIDE.en.md](GUIDE.en.md#projects-and-scenarios).
+agents work in the same folder. The gallery opens on the project home (cards, status, notes); **Медиатека** switches to videos and variants. Open a project card (or `?project=<id>`) for the project page: status, events, notes pinned to a video time and **Продолжить с ИИ**. Scenarios are in [GUIDE.en.md](GUIDE.en.md#projects-and-scenarios).
 
 For a foreground server run `studio/.venv/bin/python studio/server.py --open`
 and stop with Ctrl+C. Restart older servers after upgrading. The detached server

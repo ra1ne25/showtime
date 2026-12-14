@@ -64,6 +64,15 @@ class GalleryTests(unittest.TestCase):
         self.assertEqual((status, headers["Content-Type"]), (200, "image/svg+xml"))
         self.assertTrue(body.startswith(b"<svg"))
 
+    def test_gallery_html_ids_are_unique_and_scripts_find_their_elements(self):
+        import re
+        html = server.PAGE.read_text(encoding="utf-8")
+        ids = re.findall(r'\sid="([^"]+)"', html)
+        self.assertEqual([i for i in set(ids) if ids.count(i) > 1], [])
+        script = server.PAGE.with_name("gallery.js").read_text(encoding="utf-8")
+        missing = sorted({i for i in re.findall(r"\$\('([A-Za-z][\w-]*)'\)", script)} - set(ids))
+        self.assertEqual(missing, [])
+
     def test_unexpected_error_is_json_not_a_dropped_connection(self):
         with patch.object(server.core, "list_runs", side_effect=RuntimeError("boom")):
             status, body, _ = self.request("/api/works")

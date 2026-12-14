@@ -17,6 +17,7 @@ First release of Showtime Studio.
 - Tests that need the upstream showtime checkout skip with a reason when it is missing.
 - Tests isolate runs, exports and the ffmpeg shim in temporary folders instead of the working folders.
 - Projects: a run folder also holds `studio-brief.json`, `draft-*.mp4`, `studio/activity.jsonl` (event feed) and `studio/feedback.json` (the person's notes and decisions). The local API exposes them under `POST /api/workspace/<action>` (`list`, `get`, `prompt`, `log`, `feedback`, `resolve`).
+- The gallery opens on a project home, like a file browser: cards with status, progress, next step and open notes, a **+ Новое видео** card and search. **Медиатека** switches to the library of videos and variants; `?video=` links still open the library.
 - Project page in the gallery (**Проекты**, or `?project=<id>`): stage stepper, next step, blocker banner, files, event feed, notes pinned to a video time, decisions in the person's own words and **Продолжить с ИИ** (RU/EN prompt). It refreshes every 4 seconds. The wizard opens it after **Создать проект** and asks **Данные в кадре**.
 - Brief field `data_policy` (`demo`, `current` or `ask`) says which account data may appear on screen. Without it, the project is treated as `ask`.
 - MCP tools `list_projects`, `get_project` (start here), `project_log` (`info`, `progress`, `question`, `blocked`, `done`, `error`) and `resolve_feedback`. Studio never creates approvals.

@@ -158,6 +158,27 @@ class WorkspaceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             workspace.continue_prompt("studio-1", "de")
 
+    def test_prompts_make_the_agent_connect_over_mcp_or_stop(self):
+        import re
+        import mcp_server
+        tools = {tool["name"] for tool in mcp_server.TOOLS}
+        info = workspace.mcp_info()
+        self.assertIn("mcp_server.py", info["script"])
+        self.assertTrue(info["command"].startswith("claude mcp add --scope user showtime-studio -- "))
+        for lang in ("ru", "en"):
+            prompt = workspace.continue_prompt("studio-1", lang)
+            # The agent gets the exact project id for the `run` argument and the real connect command.
+            self.assertIn('get_project with {"run": "studio-1"}' if lang == "en" else 'get_project с аргументом {"run": "studio-1"}', prompt)
+            self.assertIn(info["command"], prompt)
+            self.assertIn("showtime-studio", prompt)
+            # No way around MCP by reading the project files instead of the tool.
+            self.assertNotIn("(или прочитайте run.json", prompt)
+            self.assertNotIn("(or read run.json", prompt)
+            # Every tool named in the prompt really exists on the server.
+            for name in re.findall(r"\b(get_project|project_log|resolve_feedback|record_decision|list_works|render_variant)\b", prompt):
+                self.assertIn(name, tools)
+        self.assertEqual(workspace.dispatch("mcp", {})["command"], info["command"])
+
     def test_prompt_defaults_to_asking_about_data(self):
         brief = json.loads((self.project / "studio-brief.json").read_text())
         brief.pop("data_policy")

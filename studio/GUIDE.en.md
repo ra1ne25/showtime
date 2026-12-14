@@ -174,7 +174,7 @@ Add a local stdio MCP server named `showtime-studio` in your agent's settings. R
 }
 ```
 
-For clients with a single command array, put the Python executable first and the script second. Allow enough time for encoding, for example 600 seconds. Reload the client and ask it to run `doctor`, then `get_folders` and `list_works`. See [ready-to-use prompts](PROMPTS.en.md).
+For clients with a single command array, put the Python executable first and the script second. Allow enough time for encoding, for example 600 seconds. In Claude Code one command does it: `claude mcp add --scope user showtime-studio -- <python> <path to studio/mcp_server.py>` (the gallery prints your exact command in every prompt it generates). Reload the client and ask it to run `doctor`, then `get_folders` and `list_works`. Every prompt Studio hands to an agent starts with a connection check: if the `showtime-studio` tools are missing from the session, the agent stops, tells you and shows this command instead of working around MCP. See [ready-to-use prompts](PROMPTS.en.md).
 
 ## Troubleshooting
 

@@ -308,6 +308,36 @@ _POLICY = {
 }
 
 
+MCP_NAME = "showtime-studio"
+
+
+def mcp_info() -> dict:
+    """How an agent session connects to Studio over MCP (stdio), with this machine's real paths."""
+    venv = core.SHOWTIME / ".venv/bin/python"
+    python = str(venv) if venv.exists() or venv.is_symlink() else "python3"
+    script = str(core.STUDIO / "mcp_server.py")
+    return {"name": MCP_NAME, "python": python, "script": script,
+            "command": f"claude mcp add --scope user {MCP_NAME} -- {python} {script}"}
+
+
+def mcp_preamble(lang: str = "ru") -> str:
+    """Opening block of every prompt Studio hands to an agent: work through MCP or stop and say so."""
+    info = mcp_info()
+    if lang == "ru":
+        return (
+            f"Работайте со Studio только через MCP-сервер «{info['name']}». Перед началом убедитесь, что его инструменты "
+            "(get_project, project_log, resolve_feedback, record_decision, list_works, render_variant) есть в вашей сессии. "
+            "Если их нет, сервер не подключён: остановитесь, сразу скажите об этом пользователю и не ищите обходных путей "
+            "(не подменяйте инструменты чтением и записью служебных файлов Studio: studio/*.json, activity.jsonl). "
+            f"Пользователю нужно выполнить в терминале:\n{info['command']}\nи открыть новую сессию агента.")
+    return (
+        f"Work with Studio only through the MCP server “{info['name']}”. Before you start, make sure its tools "
+        "(get_project, project_log, resolve_feedback, record_decision, list_works, render_variant) exist in your session. "
+        "If they do not, the server is not connected: stop, tell the user right away and do not look for a workaround "
+        "(do not replace the tools by reading or writing Studio's own files: studio/*.json, activity.jsonl). "
+        f"The user needs to run in a terminal:\n{info['command']}\nand open a new agent session.")
+
+
 def continue_prompt(project_id: str, lang: str = "ru") -> str:
     """A short prompt that points an agent at the project; the project itself carries the context."""
     if lang not in ("ru", "en"):
@@ -335,26 +365,26 @@ def continue_prompt(project_id: str, lang: str = "ru") -> str:
     blocked = (f"\nЗаблокировано: {s['blocked']}" if ru else f"\nBlocked: {s['blocked']}") if s["blocked"] else ""
     if ru:
         return (
-            f"Продолжите видео-проект «{s['title']}».\n"
-            f"Папка проекта: {s['path']}\nИнструкция showtime: {skill}\n\n"
+            f"Продолжите видео-проект «{s['title']}».\n\n{mcp_preamble('ru')}\n\n"
+            f"Проект (аргумент run для MCP): {s['id']}\nПапка проекта: {s['path']}\nИнструкция showtime: {skill}\n\n"
             f"Статус: {s['status']} · следующий шаг: {s['next_step']}{blocked}\n"
             f"{policy}\n\nУже решено пользователем (не переспрашивайте; это не согласования):\n{decisions}\n\n"
             f"Открытые замечания пользователя:\n{notes}\n\nПоследние события:\n{recent}\n\n"
             "Как работать:\n"
-            "1. Вызовите MCP-инструмент get_project с этим проектом (или прочитайте run.json и studio-brief.json) и работайте внутри папки проекта.\n"
+            f"1. Вызовите MCP-инструмент get_project с аргументом {{\"run\": \"{s['id']}\"}} и работайте внутри папки проекта. Без ответа этого инструмента не продолжайте.\n"
             "2. Статус двигайте через scripts/showtime_run.py note, короткие события пишите через project_log, решения пользователя из чата сохраняйте через record_decision, закрывайте замечания через resolve_feedback.\n"
             "3. Studio сам согласований не создаёт. Решение пользователя из замечаний можно процитировать дословно как источник "
             "(source: «Showtime Studio project», reference: id замечания), но запишите его через review_gate.py "
             "и только для показанной версии сценария (manifest_sha256). Нет решения для этой версии — спросите пользователя.\n"
             "4. Не придумывайте данные в кадре и не подтверждайте то, чего пользователь не писал.")
     return (
-        f"Continue the video project “{s['title']}”.\n"
-        f"Project folder: {s['path']}\nShowtime instructions: {skill}\n\n"
+        f"Continue the video project “{s['title']}”.\n\n{mcp_preamble('en')}\n\n"
+        f"Project (the run argument for MCP): {s['id']}\nProject folder: {s['path']}\nShowtime instructions: {skill}\n\n"
         f"Status: {s['status']} · next step: {s['next_step']}{blocked}\n"
         f"{policy}\n\nAlready decided by the user (do not ask again; these are not approvals):\n{decisions}\n\n"
         f"Open notes from the user:\n{notes}\n\nRecent events:\n{recent}\n\n"
         "How to work:\n"
-        "1. Call the MCP tool get_project for this project (or read run.json and studio-brief.json) and work inside the project folder.\n"
+        f"1. Call the MCP tool get_project with {{\"run\": \"{s['id']}\"}} and work inside the project folder. Do not continue without an answer from this tool.\n"
         "2. Move the status with scripts/showtime_run.py note, write short events with project_log, save what the user decides in chat with record_decision, close notes with resolve_feedback.\n"
         "3. Studio never creates approvals. A decision the user typed in a note may be cited verbatim as provenance "
         "(source: “Showtime Studio project”, reference: the note id), but record it with review_gate.py and only for "
@@ -369,6 +399,8 @@ def dispatch(action: str, data: dict):
         raise ValueError("Ожидается объект")
     if action == "list":
         return list_projects()
+    if action == "mcp":
+        return mcp_info()
     project = data.get("id")
     if action == "get":
         return state(project)
@@ -383,4 +415,4 @@ def dispatch(action: str, data: dict):
     raise ValueError("Неизвестное действие")
 
 
-ACTIONS = ("list", "get", "prompt", "log", "feedback", "resolve")
+ACTIONS = ("list", "get", "prompt", "log", "feedback", "resolve", "mcp")

@@ -539,6 +539,14 @@ async function downloadFrame(){
 }
 $('png').onclick=downloadFrame
 
+// Как подключить Studio к агенту по MCP. Пути берутся с сервера, поэтому команда рабочая на этом Mac.
+let mcpInfo=null
+function mcpPreamble(en){
+  const command=mcpInfo?.command||'claude mcp add --scope user showtime-studio -- <python> <путь к studio/mcp_server.py>'
+  return en
+    ?'Work with Studio only through the MCP server “showtime-studio”. Before you start, make sure its tools (doctor, get_folders, list_works, render_variant, export_png, audit_video) exist in your session. If they do not, the server is not connected: stop, tell the user right away and do not look for a workaround. The user needs to run in a terminal:\n'+command+'\nand open a new agent session.'
+    :'Работайте со Studio только через MCP-сервер «showtime-studio». Перед началом убедитесь, что его инструменты (doctor, get_folders, list_works, render_variant, export_png, audit_video) есть в вашей сессии. Если их нет, сервер не подключён: остановитесь, сразу скажите об этом пользователю и не ищите обходных путей. Пользователю нужно выполнить в терминале:\n'+command+'\nи открыть новую сессию агента.'
+}
 function promptText(){
   const en=$('language').value==='en'
   const tr=(ru,eng)=>en?eng:ru
@@ -546,6 +554,7 @@ function promptText(){
   const settings=source()?recipe():null
   const folderSpec=JSON.stringify({runs:previous.runs,exports:previous.exports})
   const lines=[
+    mcpPreamble(en),
     tr('Выполни задачу на этом компьютере через MCP showtime-studio. Сохрани оригиналы и существующие экспорты.',
        'Complete this task locally using the showtime-studio MCP server. Preserve the originals and existing exports.'),
     tr('Сначала вызови doctor и get_folders. Рабочие папки','Start with doctor and get_folders. Working folders')+' '+folderSpec,
@@ -586,6 +595,7 @@ function updatePrompt(){
 $('agent').onclick=async()=>{
   try{
     await readFolders()
+    mcpInfo=await workspace('mcp').catch(()=>null)
     const options=$('goal').options
     options[0].disabled=!source()||mode==='transparent'||$('render').disabled
     options[1].disabled=source()?.id!=='showtime.mp4'||$('preview').disabled

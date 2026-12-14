@@ -1,20 +1,19 @@
 #!/usr/bin/env python3
-"""Tiny local web UI for previewing showtime studio variants.
-
-Usage: server.py [--port 8765] [--open]
-Serves the gallery page, a JSON API and range-capable media streaming.
-"""
+"""Loopback-only preview gallery and render API for Showtime Studio."""
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import mimetypes
 import os
-import socket
+import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
+import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -23,240 +22,212 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import studio_core as core
 
 PORT = int(os.environ.get("SHOWTIME_STUDIO_PORT", "8765"))
+PAGE = Path(__file__).with_name("gallery.html")
+HEALTH = {"ok": True, "studio": str(core.STUDIO), "api": 2}
+RENDER_LOCK = threading.Lock()
 
-PAGE = """<!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>showtime studio</title>
-<style>
-:root{color-scheme:dark}
-*{box-sizing:border-box}
-body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#0e1116;color:#e6edf3}
-header{padding:20px 28px 8px;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
-header h1{margin:0;font-size:22px;letter-spacing:-.02em}
-header .sub{color:#8b949e;font-size:13px}
-main{padding:8px 28px 48px;max-width:1500px;margin:0 auto}
-h2{font-size:15px;color:#8b949e;font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin:26px 0 12px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:18px}
-.card{background:#161b22;border:1px solid #262c36;border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
-.card video{width:100%;aspect-ratio:1/1;background:#000;display:block}
-.meta{padding:12px 14px 14px;display:flex;flex-direction:column;gap:8px}
-.name{font-weight:600;font-size:14px;word-break:break-all}
-.run{color:#8b949e;font-size:12px}
-.chips{display:flex;flex-wrap:wrap;gap:6px}
-.chip{font-size:11px;padding:2px 8px;border-radius:999px;background:#21262d;color:#c9d1d9;border:1px solid #30363d}
-.chip.ok{background:#12361f;color:#7ee2a8;border-color:#1f6f3f}
-.chip.warn{background:#3b1f1f;color:#ffb3b3;border-color:#7a2e2e}
-.chip.acc{background:#1a2740;color:#9cc3ff;border-color:#2c4a7c}
-.path{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:#6e7681;word-break:break-all}
-.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-a.btn,button.btn{font-size:12px;color:#c9d1d9;background:#21262d;border:1px solid #30363d;border-radius:8px;padding:4px 10px;text-decoration:none;cursor:pointer}
-a.btn:hover,button.btn:hover{background:#30363d}
-.empty{color:#8b949e;padding:20px 0}
-footer{color:#6e7681;font-size:12px;padding:0 28px 24px;max-width:1500px;margin:0 auto}
-code{background:#21262d;padding:1px 5px;border-radius:5px;font-size:12px}
-</style></head><body>
-<header><h1>showtime studio</h1><span class="sub">preview gallery · local</span><span id="updated" class="sub"></span></header>
-<main id="app">loading…</main>
-<footer>Built on <a style="color:#58a6ff" href="https://github.com/mishanaer/showtime">mishanaer/showtime</a> · variants live in <code>studio/exports/</code> · refresh to see new renders</footer>
-<script>
-function chip(t, cls){ return `<span class="chip ${cls||''}">${t}</span>`; }
-function card(v){
-  const c=[];
-  c.push(chip(v.resolution||''));
-  c.push(chip(v.duration+'s'));
-  c.push(v.audio ? chip('sound: '+v.audio,'acc') : chip('silent'));
-  if(v.audit_passed===true) c.push(chip('audit ✓','ok'));
-  if(v.audit_passed===false) c.push(chip('audit ✗','warn'));
-  if(v.recipe) c.push(chip(v.recipe,'acc'));
-  return `<div class="card">
-    <video controls loop playsinline preload="metadata" src="/media?p=${encodeURIComponent(v.path)}"></video>
-    <div class="meta">
-      <div class="name">${v.name}</div>
-      ${v.run_id?`<div class="run">run: ${v.run_id}</div>`:''}
-      <div class="chips">${c.join('')}</div>
-      <div class="path">${v.path}</div>
-      <div class="row"><a class="btn" href="/media?p=${encodeURIComponent(v.path)}" target="_blank">open</a>
-      ${v.sha256?`<span class="run" title="${v.sha256}">sha ${v.sha256.slice(0,10)}…</span>`:''}
-      ${v.size_mb?`<span class="run">${v.size_mb} MB</span>`:''}</div>
-    </div></div>`;
-}
-async function load(){
-  const r=await fetch('/api/works'); const d=await r.json();
-  const app=document.getElementById('app');
-  let html='';
-  if(d.exports && d.exports.length){
-    html+='<h2>Variants · studio/exports</h2><div class="grid">';
-    for(const e of d.exports){
-      let recipe=[];
-      if(e.zoom){ recipe.push('zoom '+(e.zoom.zoom||1.42)+'×'+(e.zoom.focus?', '+e.zoom.focus:'')); }
-      if(e.sound) recipe.push('sound');
-      html+=card({name:e.name+'.mp4',run_id:e.run_id,path:e.file,resolution:(e.info?e.info.width+'x'+e.info.height:''),
-        duration:e.duration?Number(e.duration).toFixed(2):'', audio:e.info?e.info.audio:null,audit_passed:e.audit_passed,sha256:e.sha256,recipe:recipe.join(' + ')||'master'});
-    }
-    html+='</div>';
-  }
-  for(const run of d.runs){
-    html+=`<h2>Run · ${run.run_id} <span style="text-transform:none;letter-spacing:0">· ${run.status||''}</span></h2>`;
-    html+=`<div class="sub" style="color:#8b949e;font-size:12px;margin:-4px 0 10px">${(run.story||'').slice(0,220)}</div>`;
-    html+='<div class="grid">'+run.videos.map(v=>card({name:v.id.split('/').pop(),run_id:'',path:v.path,resolution:v.resolution,duration:v.duration,audio:v.audio,sha256:v.sha256,size_mb:v.size_mb})).join('')+'</div>';
-  }
-  if(!html) html='<div class="empty">No runs or variants yet. Ask the agent to call <code>render_variant</code> in the showtime-studio MCP.</div>';
-  app.innerHTML=html;
-  document.getElementById('updated').textContent='· updated '+new Date().toLocaleTimeString();
-}
-load(); setInterval(load, 4000);
-</script></body></html>
-"""
+
+def render_request(data):
+    if not isinstance(data, dict) or set(data) != {"run", "zoom", "sound"}:
+        raise ValueError("Expected run, zoom and sound")
+    run_id, zoom, sound = data["run"], data["zoom"], data["sound"]
+    if not isinstance(run_id, str) or not run_id or not isinstance(sound, bool):
+        raise ValueError("Expected a run ID and a boolean sound flag")
+    if zoom is not None:
+        if not isinstance(zoom, dict) or set(zoom) - {"zoom", "focus"}:
+            raise ValueError("Expected a zoom object with zoom and focus, or null")
+        core.build_zoom_segments([], 1, zoom)  # Share camera parameter validation with CLI.
+    run = next((r for r in core.list_runs() if r["run_id"] == run_id), None)
+    if not run or not any(v["id"] == "showtime.mp4" for v in run["videos"]):
+        raise ValueError("Run with a showtime.mp4 master not found")
+    directory = Path(run["dir"]).resolve()
+    if directory.parent != core.RUNS_ROOT.resolve() or directory.name != run_id:
+        raise ValueError("Invalid run directory")
+    name = time.strftime("studio-%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:12]
+    return core.render_variant(str(directory), name=name, zoom=zoom, sound=sound)
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "showtime-studio/0.1"
+    server_version = "showtime-studio/0.2"
 
     def log_message(self, fmt, *args):
         pass
 
-    def _send(self, code, body=b"", ctype="text/plain; charset=utf-8", extra=None):
+    def end_headers(self):
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    def _send(self, code, body=b"", ctype="text/plain; charset=utf-8"):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        for k, v in (extra or {}).items():
-            self.send_header(k, v)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def do_OPTIONS(self):
-        self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "*")
-        self.end_headers()
+    def _json(self, status, value):
+        self._send(status, json.dumps(value, ensure_ascii=False).encode(), "application/json")
+
+    def _local(self):
+        port = self.server.server_port
+        host = self.headers.get("Host")
+        if host not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            return False
+        origin = self.headers.get("Origin")
+        return origin == f"http://{host}" or (origin is None and self.command != "POST")
+
+    def do_POST(self):
+        if not self._local():
+            return self._json(403, {"error": "Use the local Studio origin"})
+        if self.path != "/api/render":
+            return self._json(404, {"error": "Unknown endpoint"})
+        if self.headers.get_content_type() != "application/json":
+            return self._json(415, {"error": "Expected application/json"})
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 8192:
+                return self._json(413, {"error": "Expected 1–8192 bytes"})
+            data = json.loads(self.rfile.read(size))
+        except (ValueError, RecursionError):
+            return self._json(400, {"error": "Invalid JSON"})
+        if not RENDER_LOCK.acquire(blocking=False):
+            return self._json(409, {"error": "Render already in progress"})
+        try:
+            recipe = render_request(data)
+        except ValueError as exc:
+            return self._json(400, {"error": str(exc)})
+        except Exception as exc:
+            return self._json(500, {"error": str(exc)})
+        finally:
+            RENDER_LOCK.release()
+        self._json(200, recipe)
 
     def do_HEAD(self):
         self.do_GET()
 
     def do_GET(self):
-        parsed = urllib.parse.urlparse(self.path)
+        if not self._local():
+            return self._json(403, {"error": "Use the local Studio origin"})
+        parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
-        qs = urllib.parse.parse_qs(parsed.query)
         if path in ("/", "/index.html"):
-            self._send(200, PAGE.encode(), "text/html; charset=utf-8")
+            self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
         elif path == "/api/works":
-            works = {"runs": core.list_runs(), "exports": core.list_exports()}
-            self._send(200, json.dumps(works, ensure_ascii=False).encode(), "application/json")
+            self._json(200, {"runs": core.list_runs(), "exports": core.list_exports()})
         elif path == "/api/health":
-            self._send(200, json.dumps({"ok": True, "studio": str(core.STUDIO)}).encode(), "application/json")
+            self._json(200, HEALTH)
+        elif path == "/api/doctor":
+            import doctor
+            self._json(200, doctor.check())
         elif path == "/media":
-            p = (qs.get("p") or [""])[0]
+            value = urllib.parse.parse_qs(parsed.query).get("p", [""])[0]
             try:
-                file_path = Path(urllib.parse.unquote(p)).resolve()
-            except Exception:
-                return self._send(400, b"bad path")
-            if not file_path.is_file() or file_path.suffix.lower() not in (".mp4", ".png", ".jpg", ".jpeg", ".gif"):
-                return self._send(404, b"not found")
-            self._stream_file(file_path)
+                file_path = Path(value).resolve(strict=True)
+                roots = (core.RUNS_ROOT, core.EXPORTS)
+                if not any(file_path.is_relative_to(root.resolve()) for root in roots):
+                    return self._send(404, b"not found")
+                if file_path.suffix.lower() not in (".mp4", ".png", ".jpg", ".jpeg", ".gif") or not file_path.is_file():
+                    return self._send(404, b"not found")
+                with file_path.open("rb") as stream:
+                    self._stream_file(stream)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            except (OSError, RuntimeError, ValueError):
+                self._send(404, b"not found")
         else:
             self._send(404, b"not found")
 
-    def _stream_file(self, file_path: Path):
-        size = file_path.stat().st_size
-        ctype = mimetypes.guess_type(str(file_path))[0] or "application/octet-stream"
-        rng = self.headers.get("Range")
-        if rng and rng.startswith("bytes="):
-            try:
-                spec = rng[6:].split(",")[0].strip()
-                start_s, end_s = spec.split("-")
-                if start_s == "":
-                    length = int(end_s)
-                    start = max(0, size - length)
-                    end = size - 1
+    def _stream_file(self, stream):
+        size = os.fstat(stream.fileno()).st_size
+        start, end = 0, size - 1
+        requested = self.headers.get("Range")
+        if requested is not None:
+            match = re.fullmatch(r"bytes=([0-9]{0,20})-([0-9]{0,20})", requested)
+            if match:
+                first, last = match.groups()
+                if first:
+                    start = int(first)
+                    if last:
+                        end = min(end, int(last))
                 else:
-                    start = int(start_s)
-                    end = int(end_s) if end_s else size - 1
-                start = max(0, start)
-                end = min(end, size - 1)
-                if start > end:
-                    raise ValueError
-            except Exception:
+                    start = max(0, size - int(last or 0))
+            if not match or start > end:
                 self.send_response(416)
                 self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
-            length = end - start + 1
             self.send_response(206)
-            self.send_header("Content-Type", ctype)
-            self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Content-Length", str(length))
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
-            self.end_headers()
-            if self.command == "HEAD":
-                return
-            with open(file_path, "rb") as f:
-                f.seek(start)
-                remaining = length
-                while remaining > 0:
-                    chunk = f.read(min(1 << 20, remaining))
-                    if not chunk:
-                        break
-                    try:
-                        self.wfile.write(chunk)
-                    except (BrokenPipeError, ConnectionResetError):
-                        return
-                    remaining -= len(chunk)
         else:
             self.send_response(200)
-            self.send_header("Content-Type", ctype)
-            self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Content-Length", str(size))
-            self.end_headers()
-            if self.command == "HEAD":
-                return
-            with open(file_path, "rb") as f:
-                while True:
-                    chunk = f.read(1 << 20)
-                    if not chunk:
-                        break
-                    try:
-                        self.wfile.write(chunk)
-                    except (BrokenPipeError, ConnectionResetError):
-                        return
+        remaining = end - start + 1
+        self.send_header("Content-Type", mimetypes.guess_type(stream.name)[0] or "application/octet-stream")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(remaining))
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        stream.seek(start)
+        while remaining:
+            chunk = stream.read(min(1 << 20, remaining))
+            if not chunk:
+                break
+            self.wfile.write(chunk)
+            remaining -= len(chunk)
 
 
-def port_open(port: int = PORT) -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.settimeout(0.25)
-        return s.connect_ex(("127.0.0.1", port)) == 0
+def healthy(port: int) -> bool:
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=0.5)
+    try:
+        connection.request("GET", "/api/health")
+        response = connection.getresponse()
+        if response.status == 200 and json.loads(response.read(4096)) == HEALTH:
+            return True
+    except ConnectionRefusedError:
+        return False
+    except (OSError, ValueError, http.client.HTTPException):
+        pass
+    finally:
+        connection.close()
+    raise OSError(f"Port {port} is occupied. Stop the old server or change SHOWTIME_STUDIO_PORT.")
 
 
 def ensure_server(port: int = PORT) -> str:
-    """Start the preview server detached if it is not already listening; return its URL."""
-    if not port_open(port):
-        log = core.STUDIO / "server.log"
-        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--port", str(port)],
-                         stdout=open(log, "ab"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                         start_new_session=True, cwd=str(core.STUDIO))
-        for _ in range(60):
-            if port_open(port):
-                break
-            time.sleep(0.1)
-    return f"http://127.0.0.1:{port}/"
+    url = f"http://127.0.0.1:{port}/"
+    if healthy(port):
+        return url
+    log = core.STUDIO / "server.log"
+    with log.open("ab") as output:
+        process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--port", str(port)],
+                                   stdout=output, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                   start_new_session=True, cwd=str(core.STUDIO))
+    for _ in range(60):
+        time.sleep(0.1)
+        if healthy(port):
+            return url
+        if process.poll() is not None:
+            break
+    raise OSError(f"Studio failed to start. See {log}")
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--port", type=int, default=PORT)
-    ap.add_argument("--open", action="store_true")
-    a = ap.parse_args()
-    httpd = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
-    url = f"http://127.0.0.1:{a.port}/"
-    print(f"showtime studio UI: {url}", flush=True)
-    if a.open:
-        webbrowser.open(url)
-    try:
-        httpd.serve_forever()
-    except KeyboardInterrupt:
-        pass
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=PORT)
+    parser.add_argument("--open", action="store_true")
+    args = parser.parse_args()
+    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as httpd:
+        url = f"http://127.0.0.1:{httpd.server_port}/"
+        print(f"showtime studio UI: {url}", flush=True)
+        if args.open:
+            webbrowser.open(url)
+        try:
+            httpd.serve_forever()
+        except KeyboardInterrupt:
+            pass
 
 
 if __name__ == "__main__":

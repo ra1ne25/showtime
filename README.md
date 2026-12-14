@@ -24,4 +24,6 @@ The agent follows your scenario in iOS Simulator while the scripts record the sc
 This fork adds [`studio/`](studio/README.md): an optional post-production layer on top of the
 showtime pipeline — a springy tap-zoom camera, synthesized UI sound design, a delivery audit
 wrapper and a local preview gallery, exposed to agents as an MCP server (`studio/mcp_server.py`).
-Upstream showtime files are unchanged.
+Run `./studio/setup.sh` and `./studio/start.sh` after installing showtime.
+The gallery can render variants and compare them with the master at the same playback position.
+Agents can call `doctor` to check dependencies before rendering.

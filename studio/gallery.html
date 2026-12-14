@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Showtime Studio</title>
+<style>
+:root{color-scheme:dark;--line:#303236;--muted:#a8abb2;--accent:#c2f780}
+*{box-sizing:border-box}
+body{margin:auto;max-width:1500px;background:#101112;color:#f2f2f2;font:14px/1.5 system-ui,sans-serif}
+header,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{padding:18px 3%;border-bottom:1px solid var(--line);font-size:18px;letter-spacing:-.5px}
+header svg{width:28px}
+.push{margin-left:auto}
+main{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:3%;padding:26px 3%}
+section,aside{min-width:0}
+h1{font-size:21px;margin:3px 0 14px;letter-spacing:-.5px;overflow-wrap:anywhere}
+h2{font-size:16px;margin:0 0 14px}
+small,.muted,summary{color:var(--muted);font-size:13px}
+button,a,select,input{font:inherit;color:inherit;accent-color:var(--accent)}
+button,a,select,input[type=search]{background:#222427;border:1px solid var(--line);border-radius:9px;padding:9px 13px;text-decoration:none;font-size:13px}
+select,input[type=search],input[type=range],aside button{width:100%}
+button,a,select,summary{cursor:pointer}
+button:hover,a:hover{background:#34373b}
+button:disabled{opacity:.5;cursor:default}
+.primary{background:var(--accent);color:#182009;font-weight:650;padding:12px}
+.primary:hover{background:#d6ffa4}
+video{display:block;width:100%;height:min(61vh,65vw);background:#060607;border-radius:14px;margin-bottom:16px}
+.panel{background:#191a1c;padding:18px;border-radius:14px;border:1px solid var(--line);margin-bottom:22px}
+label{display:block;margin-bottom:14px}
+input[type=checkbox]{margin:0 6px 0 0}
+#items{max-height:36vh;overflow:auto;margin-top:10px}
+#items button{display:block;text-align:left;background:transparent;border-color:transparent;overflow-wrap:anywhere}
+#items button:hover{background:#202225}
+#items button[aria-current=true]{background:#272f22;border-color:#546642}
+#items small{display:block;margin-top:3px}
+.good{color:var(--accent)}
+.bad{color:#ffa899}
+details{margin-top:15px;overflow-wrap:anywhere}
+dialog{background:#1c1d20;border:1px solid var(--line);border-radius:16px;width:min(530px,94vw);padding:24px;overflow-wrap:anywhere}
+dialog::backdrop{background:#000a}
+#notice:empty{display:none}
+#notice{margin:12px 0 0;overflow-wrap:anywhere}
+@media(max-width:820px){main{display:block}aside{margin-top:24px}video{height: min(88vw,55vh)}header{font-size:16px}}
+</style>
+<header>
+<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="#c2f780" rx="9"/><path d="M9 9v14l10-7zM21 9v14" stroke="#171c11" fill="#171c11" stroke-width="2"/></svg>
+<strong>Showtime Studio</strong>
+<button class="push" id="diagnose">Диагностика</button>
+</header>
+<main>
+<section>
+<small id="project">Загрузка…</small>
+<h1 id="title"></h1>
+<video controls playsinline loop preload="auto"></video>
+<div class="row">
+<button id="compare" hidden></button>
+<button id="link">Копировать ссылку</button>
+<a class="push" id="download" download>Скачать MP4 ↓</a>
+</div>
+<p id="spec"></p>
+<div id="status" role="status"></div>
+<details><summary>Файл и контрольная сумма</summary><p id="path"></p><code id="sha"></code></details>
+</section>
+<aside>
+<div class="panel">
+<h2>Новый вариант</h2>
+<label>Исходный проект<select id="run"></select></label>
+<label class="row"><span>Приближение</span><output class="push good" id="amount"></output>
+<input type="range" min="1" max="2.5" value="1.42" step=".01" id="zoom" aria-label="Приближение"></label>
+<label>Фокус<select id="focus"><option value="first-centered">Первый тап по центру</option><option value="target">К точке нажатия</option><option value="centered">Всегда по центру</option></select></label>
+<label><input id="sound" type="checkbox" checked>Звук нажатий и зума</label>
+<button class="primary" id="render" disabled>Создать вариант</button>
+<div id="notice" role="status"></div>
+</div>
+<h2>Медиатека <small id="count"></small></h2>
+<input type="search" id="filter" placeholder="Найти проект или видео" aria-label="Поиск">
+<div id="items"></div>
+</aside>
+</main>
+<dialog><button class="push" id="close">Закрыть</button><h2>Проверка окружения</h2><div id="checks"></div></dialog>
+<script>
+const $ = id => document.getElementById(id)
+const player = document.querySelector('video')
+const dialog = document.querySelector('dialog')
+let videos=[], current, variant, snapshot, busy=false, generation=0
+const initial = new URLSearchParams(location.search).get('video')
+const seconds = v => Number(v.duration || v.info?.duration || 0).toFixed(2)+' с'
+const summary = v => [v.file?'Вариант':v.id==='showtime.mp4'?'Мастер':'Исходник',seconds(v),
+  v.audit_passed===true?'Проверен':v.audit_passed===false?'Ошибка аудита':''].filter(Boolean).join(' · ')
+
+function library(){
+  const query=$('filter').value.trim().toLowerCase()
+  const matches=videos.filter(v=>(v.run_id+' '+v.name).toLowerCase().includes(query))
+  $('count').textContent=matches.length
+  $('items').replaceChildren(...matches.map(v=>{
+    const b=document.createElement('button'), note=document.createElement('small')
+    b.textContent=v.name
+    note.textContent=v.run_id+' · '+summary(v)
+    b.append(note)
+    b.setAttribute('aria-current',String(v===current))
+    b.onclick=()=>select(v)
+    return b
+  }))
+  if(!matches.length) $('items').textContent=videos.length?'Нет совпадений':'Нет доступных видео'
+}
+
+function select(v,keep=false){
+  const position=keep?player.currentTime:0, resume=keep&&!player.paused
+  const rate=player.playbackRate
+  current=v
+  if(v.file) variant=v
+  else if(!keep) variant=videos.find(item=>item.master===v.path)
+  const other=v.file?videos.find(item=>item.path===v.master):variant
+  $('compare').hidden=!other
+  $('compare').textContent=v.file?'Показать мастер':'Вернуться к варианту'
+  $('compare').onclick=()=>select(other,true)
+  const src='/media?'+new URLSearchParams({p:v.path,v:v.sha256||''})
+  player.onloadedmetadata=()=>{
+    player.currentTime=Math.min(position,player.duration)
+    player.playbackRate=rate
+    if(resume) player.play().catch(()=>{})
+  }
+  player.src=src
+  $('download').href=src
+  $('download').download=v.name
+  $('title').textContent=v.name
+  $('project').textContent=v.run_id
+  $('path').textContent=v.path
+  $('sha').textContent='SHA-256 · '+(v.sha256||'—')
+  $('spec').textContent=[summary(v),v.resolution||[v.info?.width,v.info?.height].join(' × '),
+    v.audio||v.info?.audio||'Без звука',v.zoom&&((v.zoom.zoom||1.42)+'× '+(v.zoom.focus||'first-centered')),
+    v.size_mb&&v.size_mb+' МБ'].filter(Boolean).join('  ·  ')
+  $('spec').className=v.audit_passed===false?'bad':'muted'
+  if([...$('run').options].some(o=>o.value===v.run_id)) $('run').value=v.run_id
+  history.replaceState(null,'','?'+new URLSearchParams({video:v.path}))
+  library()
+}
+async function request(url,options){
+  const response=await fetch(url,options)
+  const data=await response.json()
+  if(!response.ok) throw Error(data.error||response.statusText)
+  return data
+}
+async function refresh(target){
+  const token=++generation
+  const data=await request('/api/works')
+  if(token!==generation&&!target) return
+  $('status').textContent=''
+  const next=JSON.stringify(data)
+  if(next===snapshot&&!target) return
+  snapshot=next
+  const run=$('run').value
+  const masters=data.runs.filter(r=>r.videos.some(v=>v.id==='showtime.mp4'))
+  $('run').replaceChildren(...masters.map(r=>new Option(r.run_id,r.run_id)))
+  if(masters.some(r=>r.run_id===run)) $('run').value=run
+  videos=[...data.exports.map(v=>({...v,path:v.file,name:v.name+'.mp4'})),
+    ...data.runs.flatMap(r=>r.videos.map(v=>({...v,name:v.id,run_id:r.run_id})))]
+  controls()
+  if(!videos.length){
+    current=null
+    player.removeAttribute('src')
+    player.load()
+    $('project').textContent='Медиатека пуста'
+    $('title').textContent='Добавьте проект в ~/showtime-runs или укажите SHOWTIME_RUNS'
+    for(const id of ['spec','path','sha']) $(id).textContent=''
+    $('compare').hidden=true
+    $('download').removeAttribute('href')
+    library()
+    return
+  }
+  const v=videos.find(v=>v.path===(target||current?.path||initial))||videos.find(v=>v.file||v.id==='showtime.mp4')||videos[0]
+  if(v.path===current?.path&&v.sha256===current.sha256){
+    current=v
+    library()
+  }else select(v)
+}
+function controls(){
+  const zoom=Number($('zoom').value)
+  $('amount').value=zoom===1?'Выкл.':zoom.toFixed(2)+'×'
+  $('focus').disabled=zoom===1
+  $('render').disabled=busy||!$('run').value||(zoom===1&&!$('sound').checked)
+  $('render').textContent=busy?'Рендер и проверка…':!$('run').value?'Нужен мастер showtime.mp4':'Создать вариант'
+}
+$('zoom').oninput=$('sound').onchange=controls
+$('filter').oninput=library
+$('render').onclick=async()=>{
+  busy=true
+  controls()
+  $('notice').textContent='Можно продолжать просмотр.'
+  const zoom=Number($('zoom').value)
+  try{
+    const recipe=await request('/api/render',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({run:$('run').value,zoom:zoom===1?null:{zoom,focus:$('focus').value},sound:$('sound').checked})})
+    $('filter').value=''
+    await refresh(recipe.file)
+    $('notice').textContent=recipe.audit?.passed?'Готово. Видео прошло проверку.':'Вариант создан. Проверьте отчёт аудита.'
+  }catch(error){$('notice').textContent=error.message}
+  finally{busy=false;controls()}
+}
+$('link').onclick=async()=>{
+  try{await navigator.clipboard.writeText(location.href);$('status').textContent='Локальная ссылка скопирована'}
+  catch{$('status').textContent=location.href}
+}
+$('diagnose').onclick=async()=>{
+  dialog.showModal()
+  $('checks').textContent='Проверяем…'
+  try{
+    const {checks}=await request('/api/doctor')
+    $('checks').replaceChildren(...checks.map(c=>{
+      const p=document.createElement('p')
+      p.className=c.status==='ok'?'good':'bad'
+      p.textContent=c.name+' · '+c.detail+' '+(c.fix||'')
+      return p
+    }))
+  }catch(error){$('checks').textContent=error.message}
+}
+$('close').onclick=()=>dialog.close()
+async function poll(){
+  try{if(!snapshot||!document.hidden) await refresh()}
+  catch(error){$('status').textContent='Ошибка обновления · '+error.message}
+  finally{setTimeout(poll,4000)}
+}
+poll()
+</script>
+</html>

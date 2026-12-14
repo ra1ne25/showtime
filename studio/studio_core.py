@@ -8,7 +8,11 @@ original take and showtime manifests stay untouched.
 """
 from __future__ import annotations
 
+from fractions import Fraction
+from functools import lru_cache
 import hashlib
+import io
+import shlex
 import json
 import math
 import os
@@ -17,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 import wave
 from pathlib import Path
 
@@ -38,8 +43,10 @@ def ensure_ffmpeg_shim() -> None:
     """ffmpeg 9 removed -vsync which showtime's render_quality still passes."""
     SHIM_DIR.mkdir(parents=True, exist_ok=True)
     shim = SHIM_DIR / "ffmpeg"
-    if not shim.exists():
-        shim.write_text(
+    executable = shutil.which("ffmpeg")
+    if not executable:
+        raise FileNotFoundError("ffmpeg not found on PATH")
+    script = (
             '#!/bin/bash\n'
             'args=(); while [ $# -gt 0 ]; do\n'
             '  if [ "$1" = "-vsync" ]; then\n'
@@ -48,8 +55,12 @@ def ensure_ffmpeg_shim() -> None:
             '*) args+=("-fps_mode" "auto");; esac; shift 2\n'
             '  else args+=("$1"); shift; fi\n'
             'done\n'
-            'exec /opt/homebrew/bin/ffmpeg "${args[@]}"\n')
-        shim.chmod(0o755)
+            'exec ' + shlex.quote(executable) + ' "${args[@]}"\n')
+    if not shim.exists() or shim.read_text() != script:
+        with tempfile.NamedTemporaryFile(mode="w", dir=SHIM_DIR, delete=False) as tmp:
+            tmp.write(script)
+        Path(tmp.name).chmod(0o755)
+        os.replace(tmp.name, shim)
 
 
 def sha256_file(path: Path) -> str:
@@ -73,10 +84,10 @@ def probe_video(path: Path) -> dict:
             "audio_channels": (a or {}).get("channels")}
 
 
-def count_frames(path: Path) -> int:
-    out = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0",
-                                   "-show_entries", "frame=pts_time", "-of", "csv=p=0", str(path)], text=True)
-    return len([x for x in out.split() if x.strip(",")])
+@lru_cache(maxsize=512)
+def _video_metadata(path: Path, size: int, mtime_ns: int, inode: int):
+    """The stat fields invalidate cached probes and hashes after a replacement."""
+    return probe_video(path), sha256_file(path)
 
 
 # --------------------------------------------------------------------------- runs
@@ -107,9 +118,8 @@ def run_events(run_dir: Path) -> list[dict]:
         if p.is_file():
             j = _load_json(p, {}) or {}
             cs = j.get("coordinate_space") or {"width": 402, "height": 874}
-            return [{"id": e.get("id"), "time": float(e["time"]), "x": float(e["x"]), "y": float(e["y"]),
-                     "type": e.get("type", "tap")} for e in j.get("events", [])
-                    if "time" in e and "x" in e and "y" in e] and [dict(cs=cs, **e) for e in j.get("events", []) if "time" in e]
+            return [dict(e, cs=cs, time=float(e["time"]), x=float(e["x"]), y=float(e["y"]))
+                    for e in j.get("events", []) if all(k in e for k in ("time", "x", "y"))]
     r = _load_json(run_dir / "run.json", {}) or {}
     actions = r.get("artifacts", {}).get("actions")
     if actions and (run_dir / actions).is_file():
@@ -139,8 +149,9 @@ def events_for_master(run_dir: Path, master: Path) -> dict:
     if not ev:
         raise FileNotFoundError(f"no edited events file in {run_dir}")
     cs = ev.get("coordinate_space") or {"width": 402, "height": 874}
-    events = [{"id": e["id"], "time": float(e["time"]), "x": float(e["x"]), "y": float(e["y"]),
-               "type": e.get("type", "tap")} for e in ev.get("events", []) if "time" in e]
+    events = [{"id": e.get("id"), "time": float(e["time"]), "x": float(e["x"]), "y": float(e["y"]),
+               "type": e.get("type", "tap")} for e in ev.get("events", [])
+              if e.get("type", "tap") == "tap" and "time" in e]
     geo = _load_json(run_dir / "stage/geometry.json") or {}
     screen = geo.get("screen")
     if not screen:
@@ -165,15 +176,16 @@ def list_runs() -> list[dict]:
         story = (sc.get("content") or {}).get("story") or {}
         vids = []
         for p in sorted(d.rglob("*.mp4")):
-            if p.name.startswith(".") or "render-work" in p.parts or "event-edit" in p.parts or "stage" in p.parts or "rehearsal" in p.parts:
+            if p.name.startswith(".") or name.endswith(".audit") or "render-work" in p.parts or "event-edit" in p.parts or "stage" in p.parts or "rehearsal" in p.parts:
                 continue
             try:
-                info = probe_video(p)
+                stat = p.stat()
+                info, digest = _video_metadata(p, stat.st_size, stat.st_mtime_ns, stat.st_ino)
             except Exception:
                 continue
             rel = str(p.relative_to(d))
-            vids.append({"id": rel, "path": str(p), "sha256": sha256_file(p),
-                         "size_mb": round(p.stat().st_size / 1048576, 2),
+            vids.append({"id": rel, "path": str(p), "sha256": digest,
+                         "size_mb": round(stat.st_size / 1048576, 2),
                          "duration": round(info["duration"], 3), "frames": info["frames"],
                          "audio": info["audio"], "resolution": f'{info["width"]}x{info["height"]}'})
         out.append({"run_id": d.name, "dir": str(d), "status": r.get("status"), "next_step": r.get("next_step"),
@@ -193,35 +205,46 @@ def ease_in_out_cubic(u: float) -> float:
 
 
 def build_zoom_segments(events: list[dict], duration: float, params: dict) -> list[tuple]:
-    zoom = float(params.get("zoom", 1.42))
-    focus = params.get("focus", "first-centered")  # centered | first-centered | target
-    in_lead = float(params.get("in_lead", 0.54))
-    hold = float(params.get("hold", 1.1))
-    out_d = float(params.get("out", 0.6))
-    cx0 = cy0 = 960.0
-    segs: list[tuple] = []
-    t = 0.0
-    for i, e in enumerate(events):
-        ti = e["time"]
-        t_in0 = max(t, ti - in_lead)
-        t_in1 = ti
-        if focus == "centered" or (focus == "first-centered" and i == 0):
-            fx, fy = cx0, cy0
-        else:
-            fx, fy = e.get("stage_x", cx0), e.get("stage_y", cy0)
-        half = W / (2 * zoom)
-        fx = min(max(fx, half), W - half)
-        fy = min(max(fy, half), H - half)
-        f = (fx, fy)
-        t_out0 = min(duration, ti + hold)
-        t_out1 = min(duration, t_out0 + out_d)
-        segs.append((t, t_in0, 1.0, 1.0, (cx0, cy0), (cx0, cy0)))
-        segs.append((t_in0, t_in1, 1.0, zoom, (cx0, cy0), f))
-        segs.append((t_in1, t_out0, zoom, zoom, f, f))
-        segs.append((t_out0, t_out1, zoom, 1.0, f, (cx0, cy0)))
-        t = t_out1
-    segs.append((t, duration + 1.0, 1.0, 1.0, (cx0, cy0), (cx0, cy0)))
-    return segs
+    def number(key, default, low, high):
+        value = params.get(key, default)
+        if type(value) not in (float, int) or not low <= value <= high:
+            raise ValueError(f"{key} must be between {low} and {high}")
+        return float(value)
+
+    zoom = number("zoom", 1.42, 1, 4)
+    lead = number("in_lead", 0.54, 0, 60)
+    hold = number("hold", 1.1, 0, 60)
+    release = number("out", 0.6, 0, 60)
+    focus = params.get("focus", "first-centered")
+    if focus not in ("centered", "first-centered", "target"):
+        raise ValueError("invalid zoom focus")
+    center = (W / 2, H / 2)
+    half = W / (2 * zoom)
+    taps = sorted((e for e in events if 0 <= e["time"] < duration), key=lambda e: e["time"])
+    segments = []
+    cursor, scale, point = 0.0, 1.0, center
+
+    def move(end, target_scale, target):
+        nonlocal cursor, scale, point
+        if end > cursor:
+            segments.append((cursor, end, scale, target_scale, point, target))
+        cursor, scale, point = end, target_scale, target
+
+    for i, tap in enumerate(taps):
+        time_s = tap["time"]
+        target = center
+        if focus == "target" or (focus == "first-centered" and i):
+            target = tuple(min(max(tap.get(key, size / 2), half), size - half)
+                           for key, size in (("stage_x", W), ("stage_y", H)))
+        move(max(cursor, time_s - lead), scale, point)
+        move(time_s, zoom, target)
+        # Nearby taps share a close-up. Pan directly instead of interrupting a release.
+        if i + 1 < len(taps) and taps[i + 1]["time"] - lead < time_s + hold + release:
+            continue
+        move(min(duration, time_s + hold), zoom, target)
+        move(min(duration, cursor + release), 1.0, center)
+    move(duration + 1, 1.0, center)
+    return segments
 
 
 def zoom_state(segs, t):
@@ -230,10 +253,8 @@ def zoom_state(segs, t):
             u = (t - t0) / (t1 - t0) if t1 > t0 else 1.0
             if z1 > z0:
                 e = ease_out_cubic(u)
-            elif z1 < z0:
-                e = ease_in_out_cubic(u)
             else:
-                e = 0.0
+                e = ease_in_out_cubic(u)
             z = z0 + (z1 - z0) * e
             cx = c0[0] + (c1[0] - c0[0]) * e
             cy = c0[1] + (c1[1] - c0[1]) * e
@@ -245,33 +266,32 @@ def zoom_state(segs, t):
 
 
 def render_zoom_frames(master: Path, out: Path, events: list[dict], params: dict) -> None:
-    duration = probe_video(master)["duration"]
-    segs = build_zoom_segments(events, duration, params)
-    n = count_frames(master)
-    dec = subprocess.Popen(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(master),
-                            "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
-    enc = subprocess.Popen(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo",
-                            "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-an",
-                            "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", "yuv420p",
-                            "-r", str(FPS), "-movflags", "+faststart", str(out)], stdin=subprocess.PIPE)
+    info = probe_video(master)
+    if (info["width"], info["height"]) != (W, H) or Fraction(info["fps"]) != FPS:
+        raise ValueError(f"zoom requires a {W}x{H} master at {FPS} fps")
+    segs = build_zoom_segments(events, info["duration"], params)
+    ffmpeg = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-xerror"]
+    decode = ffmpeg + ["-i", str(master), "-map", "0:v:0", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    encode = ffmpeg + ["-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
+                       "-r", str(FPS), "-i", "-", "-an", "-c:v", "libx264", "-preset", "medium",
+                       "-crf", "16", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out)]
     nbytes = W * H * 3
-    for i in range(n):
-        buf = dec.stdout.read(nbytes)
-        if len(buf) < nbytes:
-            break
-        t = i / FPS
-        z, cx, cy = zoom_state(segs, t)
-        if abs(z - 1.0) < 1e-6:
+    frames = 0
+    with subprocess.Popen(decode, stdout=subprocess.PIPE) as dec, \
+            subprocess.Popen(encode, stdin=subprocess.PIPE) as enc:
+        while buf := dec.stdout.read(nbytes):
+            if len(buf) != nbytes:
+                raise RuntimeError("incomplete decoded frame")
+            z, cx, cy = zoom_state(segs, frames / FPS)
+            if z > 1.000001:
+                half = W / (2 * z)
+                box = (cx - half, cy - half, cx + half, cy + half)
+                image = Image.frombytes("RGB", (W, H), buf)
+                buf = image.resize((W, H), Image.Resampling.LANCZOS, box=box).tobytes()
             enc.stdin.write(buf)
-        else:
-            half = W / (2 * z)
-            box = (cx - half, cy - half, cx + half, cy + half)
-            im = Image.frombytes("RGB", (W, H), buf).resize((W, H), Image.Resampling.LANCZOS, box=box)
-            enc.stdin.write(im.tobytes())
-    enc.stdin.close()
-    dec.stdout.close()
-    if dec.wait() != 0 or enc.wait() != 0:
-        raise RuntimeError("zoom render failed")
+            frames += 1
+    if dec.returncode or enc.returncode or not frames or info["frames"] not in (0, frames):
+        raise RuntimeError(f"zoom render failed after {frames} frames")
 
 
 # --------------------------------------------------------------------------- sound design
@@ -330,32 +350,26 @@ def synth_soundtrack(duration: float, events: list[dict], zoom_params: dict | No
 
     for e in events:
         add(click(), e["time"] - 0.006, pan=0.0, gain=0.62)
-    if zoom_params:
-        in_lead = float(zoom_params.get("in_lead", 0.54))
-        hold = float(zoom_params.get("hold", 1.1))
-        out_d = float(zoom_params.get("out", 0.6))
-        for i, e in enumerate(events):
-            ti = e["time"]
-            t_in0 = max(0.0, ti - in_lead)
-            t_out0 = min(duration, ti + hold)
-            t_out1 = min(duration, t_out0 + out_d)
-            add(whoosh(ti - t_in0, 380, 2600, peak=0.72), t_in0 - 0.01, pan=-0.15 if i == 0 else 0.05, gain=0.42)
-            add(whoosh(t_out1 - t_out0, 2400, 320, peak=0.35), t_out0 - 0.01, pan=0.12 if i == 0 else -0.10, gain=0.30)
+    if zoom_params is not None:
+        for start, end, z0, z1, _, _ in build_zoom_segments(events, duration, zoom_params):
+            if end - start < 1 / FPS:
+                continue
+            if z1 > z0:
+                add(whoosh(end - start, 380, 2600, peak=0.72), start, pan=-0.15, gain=0.42)
+            elif z1 < z0:
+                add(whoosh(end - start, 2400, 320, peak=0.35), start, pan=0.12, gain=0.30)
     peak = np.max(np.abs(mix))
     if peak > 0:
         mix = mix / peak * 0.70
     mix = np.tanh(mix * 1.15) / np.tanh(1.15) * 0.70
     pcm = (np.clip(mix, -1, 1) * 32767).astype(np.int16)
-    buf = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
-    buf.close()
-    with wave.open(buf.name, "wb") as w:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
         w.setnchannels(2)
         w.setsampwidth(2)
         w.setframerate(SR)
         w.writeframes(pcm.tobytes())
-    data = Path(buf.name).read_bytes()
-    os.unlink(buf.name)
-    return data
+    return buf.getvalue()
 
 
 def mux_audio(video: Path, wav_bytes: bytes, out: Path) -> None:
@@ -403,38 +417,58 @@ def render_variant(run: str, master: str | None = None, name: str | None = None,
                    zoom: dict | None = None, sound: bool = False, preset: str = "ui-click",
                    audit: bool = True) -> dict:
     run_dir = find_run(run)
-    ev_info = events_for_master(run_dir, Path(master) if master else Path(""))
+    if name is not None and (not name.strip() or name.startswith(".") or name.endswith(".audit") or Path(name).name != name or "\\" in name):
+        raise ValueError("name must be a single, visible file stem")
+    if zoom is True or zoom == {}:
+        zoom = {"zoom": 1.42}
+    if zoom is not None and zoom is not False and not isinstance(zoom, dict):
+        raise ValueError("zoom must be a boolean or an object")
     master_rel = master or "showtime.mp4"
     master_path = (run_dir / master_rel).resolve()
+    if not master_path.is_relative_to(run_dir) or master_path.suffix.lower() != ".mp4":
+        raise ValueError("master must be an MP4 inside the run")
     if not master_path.is_file():
         raise FileNotFoundError(f"master not found: {master_path}")
     duration = probe_video(master_path)["duration"]
-    ev_info["master_duration"] = duration
-    events = ev_info["events"]
-    stem = name or ("variant-" + time.strftime("%H%M%S"))
+    events = events_for_master(run_dir, master_path)["events"] if zoom or sound else []
+    events = sorted((e for e in events if 0 <= e["time"] < duration), key=lambda e: e["time"])
+    stem = name or ("variant-" + time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:10])
     out_dir = EXPORTS / run_dir.name
+    if out_dir.is_symlink() or out_dir.resolve() == run_dir:
+        raise ValueError("invalid export directory")
     out_dir.mkdir(parents=True, exist_ok=True)
     final = out_dir / f"{stem}.mp4"
     recipe = {"run_id": run_dir.name, "master": str(master_path), "duration": duration,
               "zoom": zoom if zoom else None, "sound": bool(sound), "sound_preset": preset if sound else None,
               "events": events, "created": time.strftime("%Y-%m-%d %H:%M:%S")}
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(dir=out_dir) as td:
         work = Path(td)
+        staged = work / final.name
         video_src = master_path
         if zoom:
-            zoomed = work / "zoomed.mp4"
+            zoomed = work / ".zoomed.mp4"
             render_zoom_frames(master_path, zoomed, events, zoom)
             video_src = zoomed
         if sound:
             wav_bytes = synth_soundtrack(duration, events, zoom if zoom else None, preset)
-            mux_audio(video_src, wav_bytes, final)
+            mux_audio(video_src, wav_bytes, staged)
         else:
-            shutil.copyfile(video_src, final)
-    # audit on final path
-    audit_res = audit_video(final) if audit else None
-    info = probe_video(final)
-    recipe.update({"file": str(final), "sha256": sha256_file(final), "audit": audit_res, "info": info})
-    (out_dir / f"{stem}.json").write_text(json.dumps(recipe, ensure_ascii=False, indent=2) + "\n")
+            shutil.copyfile(video_src, staged)
+        info = probe_video(staged)
+        audit_res = audit_video(staged) if audit else None
+        report = final.with_suffix(".audit.json")
+        if audit_res:
+            audit_res["report"] = str(report)
+        recipe.update({"file": str(final), "sha256": sha256_file(staged), "audit": audit_res, "info": info})
+        metadata = staged.with_suffix(".json")
+        metadata.write_text(json.dumps(recipe, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        # Publish only fully encoded files. Same-filesystem replacement keeps active readers intact.
+        if audit_res:
+            staged.with_suffix(".audit.json").replace(report)
+        staged.replace(final)
+        metadata.replace(final.with_suffix(".json"))
+        if not audit_res:
+            report.unlink(missing_ok=True)
     return recipe
 
 
@@ -448,9 +482,9 @@ def list_exports(run_id: str | None = None) -> list[dict]:
         for meta in sorted(d.glob("*.json")):
             j = _load_json(meta, {}) or {}
             mp4 = meta.with_suffix(".mp4")
-            if not mp4.is_file():
+            if not mp4.is_file() or not j.get("file"):
                 continue
-            out.append({"run_id": d.name, "name": meta.stem, "file": str(mp4), "meta": str(meta),
+            out.append({"run_id": d.name, "name": meta.stem, "master": j.get("master"), "file": str(mp4), "meta": str(meta),
                         "sha256": j.get("sha256"), "duration": j.get("duration"),
                         "zoom": j.get("zoom"), "sound": j.get("sound"),
                         "audit_passed": (j.get("audit") or {}).get("passed"),

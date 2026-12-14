@@ -2,6 +2,7 @@
 """showtime-studio MCP server (stdio, newline-delimited JSON-RPC).
 
 Exposes showtime post-production to agents:
+  doctor             check Studio prerequisites without loading the renderer
   list_works         runs, masters and rendered variants with metadata
   render_variant     springy tap-zoom camera and/or synthesized UI sound on a run's master
   audit_video        run showtime's render_quality.py delivery audit on any MP4
@@ -15,15 +16,19 @@ import json
 import sys
 import traceback
 from pathlib import Path
+from urllib.parse import quote, urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import studio_core as core
-import server as ui
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 
 TOOLS = [
+    {
+        "name": "doctor",
+        "description": "Check local Studio prerequisites and report missing dependencies before rendering.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
     {
         "name": "list_works",
         "description": "List showtime runs (masters, raw takes) and studio-rendered variants with duration, resolution, audio and audit status.",
@@ -38,8 +43,9 @@ TOOLS = [
             "master": {"type": "string", "description": "Master video relative to the run dir (default showtime.mp4)."},
             "name": {"type": "string", "description": "Variant name (file stem in studio/exports/<run>/)."},
             "zoom": {"type": ["object", "boolean", "null"], "description": "false/null = no camera move; true = defaults; object: {zoom:1.42, focus:'first-centered'|'centered'|'target', in_lead:0.54, hold:1.1, out:0.6}.", "properties": {
-                "zoom": {"type": "number"}, "focus": {"type": "string", "enum": ["first-centered", "centered", "target"]},
-                "in_lead": {"type": "number"}, "hold": {"type": "number"}, "out": {"type": "number"}}},
+                "zoom": {"type": "number", "minimum": 1, "maximum": 4}, "focus": {"type": "string", "enum": ["first-centered", "centered", "target"]},
+                "in_lead": {"type": "number", "minimum": 0, "maximum": 60}, "hold": {"type": "number", "minimum": 0, "maximum": 60}, "out": {"type": "number", "minimum": 0, "maximum": 60}},
+                "additionalProperties": False},
             "sound": {"type": "boolean", "description": "Add synthesized tap clicks and zoom whooshes (AAC stereo).", "default": False},
             "audit": {"type": "boolean", "description": "Run showtime render_quality.py on the result (default true).", "default": True}},
             "required": ["run"], "additionalProperties": False},
@@ -60,33 +66,76 @@ TOOLS = [
 ]
 
 
+def validate(value, schema: dict, field: str = "arguments") -> None:
+    """Check the subset of JSON Schema used by the tool definitions."""
+    expected = schema["type"]
+    types = expected if isinstance(expected, list) else [expected]
+    kind = {dict: "object", str: "string", bool: "boolean", type(None): "null",
+            float: "number", int: "number"}.get(type(value))
+    if kind not in types:
+        raise ValueError(f"{field}: expected {' or '.join(types)}")
+    if kind == "object":
+        for key in schema.get("required", []):
+            if key not in value:
+                raise ValueError(f"{field}.{key} is required")
+        for key, item in value.items():
+            if key not in schema["properties"]:
+                raise ValueError(f"{field}.{key} is not supported")
+            validate(item, schema["properties"][key], f"{field}.{key}")
+    elif kind == "string" and not value.strip():
+        raise ValueError(f"{field} must not be blank")
+    elif kind == "number":
+        low, high = schema["minimum"], schema["maximum"]
+        if not low <= value <= high:
+            raise ValueError(f"{field} must be between {low} and {high}")
+    if "enum" in schema and value not in schema["enum"]:
+        raise ValueError(f"{field} must be one of {schema['enum']}")
+
+
+def add_preview(result: dict) -> dict:
+    # A gallery startup failure should never hide an already completed render.
+    try:
+        from server import ensure_server
+        url = ensure_server()
+    except Exception as exc:
+        result.update(preview_url=None, preview_error=str(exc))
+    else:
+        result["preview_url"] = url
+        if "file" in result:
+            result["gallery_url"] = url + "?video=" + quote(result["file"], safe="")
+            result["preview_media"] = url + "media?" + urlencode({"p": result["file"]})
+    return result
+
+
 def call_tool(name: str, args: dict) -> dict:
+    if name == "doctor":
+        import doctor
+        return doctor.check()
+
+    import studio_core as core
     if name == "list_works":
         runs = core.list_runs()
-        if args.get("run"):
-            runs = [r for r in runs if args["run"] in r["run_id"]]
-        return {"runs": runs, "exports": core.list_exports(args.get("run")), "preview_url": ui.ensure_server()}
+        run = Path(args["run"]).name if "run" in args else None
+        if run:
+            runs = [r for r in runs if run in r["run_id"]]
+        return add_preview({"runs": runs, "exports": core.list_exports(run)})
     if name == "render_variant":
         zoom = args.get("zoom")
-        if zoom is True:
-            zoom = {}
-        elif zoom in (False, None):
+        if zoom is True or zoom == {}:
+            zoom = {"zoom": 1.42}
+        elif zoom is False:
             zoom = None
-        elif isinstance(zoom, dict) and not zoom:
-            zoom = None
-        res = core.render_variant(args["run"], args.get("master"), args.get("name"), zoom,
-                                  bool(args.get("sound", False)), audit=bool(args.get("audit", True)))
-        url = ui.ensure_server()
-        res["preview_url"] = url
-        res["preview_media"] = f"{url}media?p={res['file']}"
-        return res
+        return add_preview(core.render_variant(
+            args["run"], args.get("master"), args.get("name"), zoom,
+            args.get("sound", False), audit=args.get("audit", True)))
     if name == "audit_video":
         p = Path(args["path"]).expanduser().resolve()
         if not p.is_file():
             raise FileNotFoundError(str(p))
         return core.audit_video(p)
     if name == "preview_url":
-        url = ui.ensure_server()
+        from server import ensure_server
+        url = ensure_server()
         if args.get("open"):
             import webbrowser
             webbrowser.open(url)
@@ -99,28 +148,45 @@ def send(msg: dict) -> None:
     sys.stdout.flush()
 
 
-def handle(msg: dict) -> None:
-    mid = msg.get("id")
-    method = msg.get("method")
+def error(mid, code: int, message: str) -> None:
+    send({"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": message}})
+
+
+def handle(msg) -> None:
+    if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
+        return error(None, -32600, "Invalid request")
+    if "id" not in msg:
+        return  # Notifications never trigger tools or receive responses.
+    mid = msg["id"]
+    if type(mid) not in (int, str):
+        return error(None, -32600, "Invalid request id")
+    method = msg["method"]
+    params = msg.get("params", {})
+    if not isinstance(params, dict):
+        return error(mid, -32602, "Expected an object for params")
     if method == "initialize":
-        proto = (msg.get("params") or {}).get("protocolVersion")
-        version = proto if proto in SUPPORTED_PROTOCOLS else SUPPORTED_PROTOCOLS[-1]
+        proto = params.get("protocolVersion")
+        version = proto if proto in SUPPORTED_PROTOCOLS else SUPPORTED_PROTOCOLS[0]
         send({"jsonrpc": "2.0", "id": mid, "result": {
             "protocolVersion": version,
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": "showtime-studio", "version": VERSION},
-            "instructions": "Post-production for showtime runs: springy tap-zoom camera, synthesized UI sounds, delivery audit and a local preview gallery (preview_url). Call preview_url first and share the link with the user.",
+            "instructions": "Post-production for showtime runs: springy tap-zoom camera, synthesized UI sounds, delivery audit and a local preview gallery (preview_url). Use doctor to check prerequisites. Share gallery_url after rendering.",
         }})
-    elif method in ("notifications/initialized", "initialized", "notifications/cancelled"):
-        return
     elif method == "ping":
         send({"jsonrpc": "2.0", "id": mid, "result": {}})
     elif method == "tools/list":
         send({"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}})
     elif method == "tools/call":
-        params = msg.get("params") or {}
         name = params.get("name")
-        args = params.get("arguments") or {}
+        args = params.get("arguments", {})
+        tool = next((t for t in TOOLS if t["name"] == name), None)
+        if tool is None:
+            return error(mid, -32602, f"Unknown tool: {name}")
+        try:
+            validate(args, tool["inputSchema"])
+        except ValueError as exc:
+            return error(mid, -32602, str(exc))
         try:
             result = call_tool(name, args)
             send({"jsonrpc": "2.0", "id": mid, "result": {
@@ -135,8 +201,8 @@ def handle(msg: dict) -> None:
         send({"jsonrpc": "2.0", "id": mid, "result": {"resources": []}})
     elif method == "prompts/list":
         send({"jsonrpc": "2.0", "id": mid, "result": {"prompts": []}})
-    elif mid is not None:
-        send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"Method not found: {method}"}})
+    else:
+        error(mid, -32601, f"Method not found: {method}")
 
 
 def main():
@@ -146,14 +212,15 @@ def main():
             continue
         try:
             msg = json.loads(line)
-        except Exception:
+        except (ValueError, RecursionError):
+            error(None, -32700, "Parse error")
             continue
         try:
             handle(msg)
         except Exception:
             traceback.print_exc(file=sys.stderr)
-            if msg.get("id") is not None:
-                send({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32603, "message": "internal error"}})
+            if isinstance(msg, dict) and "id" in msg:
+                error(msg["id"], -32603, "Internal error")
 
 
 if __name__ == "__main__":

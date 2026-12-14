@@ -1,11 +1,51 @@
-# showtime studio — post-production MCP + preview gallery
+# Showtime Studio
 
-Add-on for [showtime](https://github.com/mishanaer/showtime): turn a finished showtime run into
-share-ready variants and preview them in the browser.
+Create a new edit of a finished [showtime](https://github.com/mishanaer/showtime) video
+from the local browser gallery or an MCP agent. The gallery interface is in Russian.
+The source run stays intact.
 
-Built on top of upstream showtime (fork of `mishanaer/showtime`); the original skill, scripts and
-manifests stay untouched. Studio only reads a run directory (`~/showtime-runs/<run>`) and writes its
-variants to `studio/exports/<run>/`.
+## Quick start
+
+Run these commands from the repository root on macOS or Linux. Set up
+[upstream showtime](../docs/install.md) first, including its root `.venv`.
+Studio uses Python 3.10+ (3.12 recommended) and FFmpeg with ffprobe, libx264 and AAC.
+
+```sh
+./studio/setup.sh   # install into studio/.venv using uv or python3 + pip
+./studio/start.sh   # check dependencies and open or reuse the local gallery
+```
+
+The installer leaves system packages and the upstream environment alone.
+Run `python3 studio/doctor.py` for diagnostics before installation or
+`studio/.venv/bin/python studio/doctor.py --json` to check the actual runtime.
+Exit code 1 means a required check failed. An empty run library is a warning.
+On macOS, `brew install ffmpeg` supplies the media tools.
+
+Choose a project under **Исходный проект**, adjust zoom and focus, then click
+**Создать вариант**. Zoom at 1× disables camera movement. Audio synthesis replaces
+the soundtrack. Camera rendering assumes a silent 1920×1920, 60 fps master.
+The gallery uses `showtime.mp4`, edited tap events and `stage/geometry.json`.
+Each browser render gets a new filename. **Показать мастер** compares at the same
+playback time. **Копировать ссылку** creates a local link containing the file path.
+Use **Скачать MP4** to get the video for sharing.
+
+For a foreground server run `studio/.venv/bin/python studio/server.py --open`
+and stop with Ctrl+C. Restart older servers after upgrading. The detached server
+logs to `studio/server.log`. Use absolute paths for directory overrides.
+
+| Variable | Default |
+| --- | --- |
+| SHOWTIME_RUNS | ~/showtime-runs |
+| SHOWTIME_STUDIO_EXPORTS | studio/exports |
+| SHOWTIME_STUDIO_BIN | studio/bin |
+| SHOWTIME_STUDIO_PORT | 8765 |
+
+## Agent workflow
+
+1. Call `doctor` and resolve reported errors. This tool works without NumPy or Pillow.
+2. Use `list_works` to identify the exact run and master.
+3. Call `render_variant`. Omit `name` for an automatic name. An explicit name replaces that variant.
+4. Check `audit.passed` and `audit.failures`. For AAC output, the audit checks a lossless video-only remux. Audio metadata is reported separately. Share `gallery_url` for comparison or `preview_media` for playback. If startup fails, return `file` and `preview_error`.
 
 ## What it does
 
@@ -21,18 +61,6 @@ variants to `studio/exports/<run>/`.
   H.264 yuv420p, no extra streams, blank/static content) on any MP4.
 - **Preview gallery** (`preview_url`): a small local web UI listing every run master and rendered
   variant as a playable video with recipe chips (zoom, sound, audit status, SHA, size).
-
-## Install
-
-```sh
-cd studio
-uv venv --python 3.12 .venv          # or python3.12 -m venv .venv
-uv pip install --python .venv/bin/python -r requirements.txt
-```
-
-Requires the upstream showtime checkout (this repo) with its `.venv` and `ffmpeg`/`ffprobe`
-(see `docs/install.md` in the repo root). Runs are discovered in `~/showtime-runs/` (override with
-`SHOWTIME_RUNS`).
 
 ## MCP server
 
@@ -58,6 +86,7 @@ Tools:
 
 | Tool | Purpose |
 | --- | --- |
+| `doctor` | Required packages, binaries, encoders, audit environment and directories with repair hints. |
 | `list_works` | Runs (masters, raw takes) and rendered variants with duration, resolution, audio, audit status. |
 | `render_variant` | Render a variant: `run`, optional `master`, `name`, `zoom` (object/true/false), `sound` (bool), `audit` (bool). Returns path, SHA-256, audit summary and preview URL. |
 | `audit_video` | `render_quality.py` delivery audit for an arbitrary MP4 path. |
@@ -92,4 +121,5 @@ studio/.venv/bin/python studio/studio_core.py render finflow-year-review-2026 \
 
 - ffmpeg 9 removed `-vsync`, which upstream `render_quality.py` still passes; studio installs a
   tiny PATH shim (`studio/bin/ffmpeg`, generated on demand) around it for audits.
-- The gallery binds to `127.0.0.1` only and serves only MP4/PNG/JPEG/GIF files.
+- The gallery binds to `127.0.0.1` only and serves MP4/PNG/JPEG/GIF files under the runs and exports directories.
+- Run the tests with `studio/.venv/bin/python -m unittest discover -s studio`.

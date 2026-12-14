@@ -95,7 +95,8 @@ only a quoted source for `review_gate.py`.
   holds through the UI response (~1.1 s) and eases back out (~0.6 s) to show the result. Focus modes:
   `first-centered` (first tap zooms around the screen centre — the phone never shifts sideways;
   later taps zoom toward the tapped control), `centered` (always centre), `target` (always toward
-  the control). Tap times and points come from the run's edited `events.json` and stage geometry.
+  the control), `static` (one constant centred close-up for the whole video: no movement, no easing,
+  works even when the run has no tap events). Tap times and points come from the run's edited `events.json` and stage geometry.
 - **UI sound design** (`sound: true`): synthesized stereo AAC track — a short resonant click on every
   tap plus falling/rising band-passed noise whooshes on zoom-in / zoom-out. No external audio assets.
 - **Delivery audit** (`audit_video`): runs showtime's `render_quality.py` (60 fps cadence, dimensions,

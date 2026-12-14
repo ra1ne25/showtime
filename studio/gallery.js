@@ -232,12 +232,15 @@ function controls(){
   $('sourceInfo').textContent=current?.external?'Отдельный MP4. Для монтажа откройте проект или создайте задание для ИИ.':!v?'Выберите MP4 проекта':v.resolution+' · '+seconds(v)+(square?' · 60 fps':' · Зум требует 1920×1920 и 60 fps')
   const noStage=square&&v?.id==='showtime.mp4'&&v.edit?.stage===false
   $('bgHint').textContent=mode==='transparent'?'Выберите кадр на шкале времени. Шахматная сетка не попадёт в PNG.':custom?'':noStage?'В проекте ещё нет слоёв сцены (stage/device-layer.png, screen-mask.png) и отчёта рендера. Их готовит ИИ на этапе монтажа: нажмите «Продолжить с ИИ» в проекте.':'Для замены фона нужен мастер showtime.mp4 с исходными слоями.'
-  $('zoom').disabled=!square||noEvents
+  $('zoom').disabled=!square
+  // Без файла нажатий камера не может ехать к тапам, остаётся «Статика».
+  for(const option of $('focus').options)option.disabled=noEvents&&option.value!=='static'
+  if(noEvents)$('focus').value='static'
   $('focus').disabled=!camera()
-  $('amount').value=camera()?Number($('zoom').value).toFixed(2)+'×':noEvents?'Нет данных':'Выкл.'
+  $('amount').value=camera()?Number($('zoom').value).toFixed(2)+'×':'Выкл.'
   $('preset').disabled=noEvents
   if(noEvents)$('preset').value=''
-  $('eventsHint').textContent=noEvents?'Камера и звук кликов появятся, когда в проекте будет файл нажатий (events.json) и геометрия сцены. Их готовит ИИ на этапе монтажа: нажмите «Продолжить с ИИ» в проекте.':''
+  $('eventsHint').textContent=noEvents?'В проекте нет файла нажатий (events.json) и геометрии сцены: доступна только камера «Статика», звук кликов и движение к нажатиям недоступны. Файлы готовит ИИ на этапе монтажа: нажмите «Продолжить с ИИ» в проекте.':''
   for(const el of document.querySelectorAll('[data-mode]')){
     el.disabled=!custom
     el.setAttribute('aria-pressed',String(el.dataset.mode===mode))

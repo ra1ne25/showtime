@@ -65,8 +65,8 @@ TOOLS = [
             "run": {"type": "string", "description": "Run id or path, e.g. 'finflow-year-review-2026'."},
             "master": {"type": "string", "description": "Master video relative to the run dir (default showtime.mp4)."},
             "name": {"type": "string", "description": "Variant name (file stem in the configured export folder for this run)."},
-            "zoom": {"type": ["object", "boolean", "null"], "description": "false/null = no camera move; true = defaults; object: {zoom:1.42, focus:'first-centered'|'centered'|'target', in_lead:0.54, hold:1.1, out:0.6}.", "properties": {
-                "zoom": {"type": "number", "minimum": 1, "maximum": 4}, "focus": {"type": "string", "enum": ["first-centered", "centered", "target"]},
+            "zoom": {"type": ["object", "boolean", "null"], "description": "false/null = no camera move; true = defaults; focus 'static' = one constant centred close-up for the whole video (no movement, works without tap events); object: {zoom:1.42, focus:'first-centered'|'centered'|'target'|'static', in_lead:0.54, hold:1.1, out:0.6}.", "properties": {
+                "zoom": {"type": "number", "minimum": 1, "maximum": 4}, "focus": {"type": "string", "enum": ["first-centered", "centered", "target", "static"]},
                 "in_lead": {"type": "number", "minimum": 0, "maximum": 60}, "hold": {"type": "number", "minimum": 0, "maximum": 60}, "out": {"type": "number", "minimum": 0, "maximum": 60}},
                 "additionalProperties": False},
             "background": {"type": "string",

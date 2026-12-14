@@ -106,7 +106,7 @@ Use the exact `run_id` from the list. Set `master` to the project-relative MP4 p
 ```
 
 - Set `zoom` to `false` to keep the camera still or `true` for the 1.42× default. In the object form, the zoom factor ranges from 1 to 4. Lead, hold and exit times are in seconds, each from 0 to 60.
-- Use `first-centered` for a centered first close-up followed by tap tracking, `centered` for a fixed center, or `target` to follow every tap.
+- Use `first-centered` for a centered first close-up followed by tap tracking, `centered` for a fixed center, `target` to follow every tap, or `static` for one constant centered close-up with no movement (works without a tap file).
 - Enable `sound` for synthesized audio. Choose `soft` (default), `minimal` (taps only) or `ui-click` (original effects). Volume ranges from 0 to 1 and defaults to 1.
 - Background replacement only works on `showtime.mp4` with a stationary device and the original stage files. Use a solid color such as `#10203A`, a gradient or an absolute PNG or JPEG path such as `/Users/you/Pictures/studio.png`. A gradient like `#37345d:#d39596` runs top to bottom. Append `@135` for a CSS angle of 135° (down and right). Omit `background` to keep the original.
 

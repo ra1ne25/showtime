@@ -29,6 +29,28 @@ class LibraryTests(unittest.TestCase):
             self.assertEqual([v["id"] for v in runs[0]["videos"]], ["showtime.mp4"])
 
 
+class StaticCameraTests(unittest.TestCase):
+    def test_static_camera_is_one_constant_close_up_without_taps(self):
+        segments = core.build_zoom_segments([], 10, {"zoom": 1.5, "focus": "static"})
+        self.assertEqual(len(segments), 1)
+        for t in (0, 4.2, 9.99):
+            z, cx, cy = core.zoom_state(segments, t)
+            self.assertEqual((z, cx, cy), (1.5, core.W / 2, core.H / 2))
+        # Taps are ignored: the camera never moves toward them.
+        taps = [{"time": 2.0, "stage_x": 300, "stage_y": 300}]
+        self.assertEqual(core.build_zoom_segments(taps, 10, {"zoom": 1.5, "focus": "static"}), segments)
+
+    def test_static_camera_does_not_need_events_but_other_modes_do(self):
+        self.assertFalse(core.zoom_needs_events({"zoom": 1.4, "focus": "static"}))
+        self.assertFalse(core.zoom_needs_events(None))
+        for zoom in ({"zoom": 1.4}, {"zoom": 1.4, "focus": "target"}, True):
+            self.assertTrue(core.zoom_needs_events(zoom))
+
+    def test_static_camera_makes_no_whoosh(self):
+        quiet = core.synth_soundtrack(3.0, [], {"zoom": 1.4, "focus": "static"}, "soft", 1.0)
+        self.assertTrue(quiet)
+
+
 class EditReadinessTests(unittest.TestCase):
     def test_editor_only_offers_what_the_run_can_do(self):
         with tempfile.TemporaryDirectory() as td:

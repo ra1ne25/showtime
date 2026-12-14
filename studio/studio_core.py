@@ -289,9 +289,12 @@ def build_zoom_segments(events: list[dict], duration: float, params: dict) -> li
     hold = number("hold", 1.1, 0, 60)
     release = number("out", 0.6, 0, 60)
     focus = params.get("focus", "first-centered")
-    if focus not in ("centered", "first-centered", "target"):
+    if focus not in ("centered", "first-centered", "target", "static"):
         raise ValueError("invalid zoom focus")
     center = (W / 2, H / 2)
+    if focus == "static":
+        # One constant close-up for the whole video: no move to taps, no easing, no taps needed.
+        return [(0.0, duration + 1, zoom, zoom, center, center)]
     half = W / (2 * zoom)
     taps = sorted((e for e in events if 0 <= e["time"] < duration), key=lambda e: e["time"])
     segments = []
@@ -318,6 +321,11 @@ def build_zoom_segments(events: list[dict], duration: float, params: dict) -> li
         move(min(duration, cursor + release), 1.0, center)
     move(duration + 1, 1.0, center)
     return segments
+
+
+def zoom_needs_events(zoom) -> bool:
+    """A static camera does not follow taps, so it works on runs without a tap file."""
+    return bool(zoom) and not (isinstance(zoom, dict) and zoom.get("focus") == "static")
 
 
 def zoom_state(segs, t):
@@ -490,7 +498,7 @@ def _still_frame(master: Path, time_s: float, zoom: dict | None, background: str
     segments = []
     if zoom is not None:
         run = next((p for p in master.parents if (p / "run.json").is_file()), master.parent)
-        events = events_for_master(run, master)["events"]
+        events = events_for_master(run, master)["events"] if zoom_needs_events(zoom) else []
         segments = build_zoom_segments(events, duration, zoom)
     stage = None
     if background is not None:
@@ -738,7 +746,7 @@ def render_variant(run: str, master: str | None = None, name: str | None = None,
     if background is not None and master_path != run_dir / "showtime.mp4":
         raise ValueError("Background replacement requires the run's stationary showtime.mp4")
     duration = probe_video(master_path)["duration"]
-    events = events_for_master(run_dir, master_path)["events"] if zoom or sound else []
+    events = events_for_master(run_dir, master_path)["events"] if zoom_needs_events(zoom) or sound else []
     events = sorted((e for e in events if 0 <= e["time"] < duration), key=lambda e: e["time"])
     stem = name or ("variant-" + time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:10])
     out_dir = exports_root() / run_dir.name

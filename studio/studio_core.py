@@ -154,16 +154,22 @@ def run_events(run_dir: Path) -> list[dict]:
 
 
 def edit_readiness(run_dir: Path) -> dict:
-    """What the editor may offer for this run: camera/sound need tap events, backgrounds need stage geometry."""
+    """What the editor may offer for this run.
+
+    events: camera and click sound need tap events plus stage geometry.
+    stage: backgrounds and transparent PNG also need the rendered stage layers and the master's render report.
+    """
     r = _load_json(run_dir / "run.json", {}) or {}
     art = r.get("artifacts", {})
     candidates = [run_dir / art["events"]] if art.get("events") else []
     candidates += [run_dir / "edit2/events.json", run_dir / "edit/events.json"]
     ev = next(((_load_json(c) or {}) for c in candidates if c.is_file()), {})
     geo = _load_json(run_dir / "stage/geometry.json") or {}
-    stage = bool(geo.get("screen"))
+    geometry = bool(geo.get("screen"))
     taps = any(e.get("type", "tap") == "tap" and "time" in e for e in ev.get("events", []) if isinstance(e, dict))
-    return {"events": taps and stage, "stage": stage}
+    layers = all((run_dir / "stage" / name).is_file() for name in ("device-layer.png", "screen-mask.png"))
+    report = (run_dir / "showtime.render.json").is_file()
+    return {"events": taps and geometry, "stage": geometry and layers and report}
 
 
 def events_for_master(run_dir: Path, master: Path) -> dict:

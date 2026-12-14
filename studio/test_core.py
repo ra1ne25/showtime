@@ -37,9 +37,13 @@ class EditReadinessTests(unittest.TestCase):
             self.assertEqual(core.edit_readiness(run), {"events": False, "stage": False})
             (run / "stage").mkdir()
             (run / "stage/geometry.json").write_text(json.dumps({"screen": [0, 0, 100, 200]}))
-            self.assertEqual(core.edit_readiness(run), {"events": False, "stage": True})
+            # Geometry alone does not allow backgrounds: the layers and the render report are required.
+            self.assertEqual(core.edit_readiness(run), {"events": False, "stage": False})
             (run / "edit").mkdir()
             (run / "edit/events.json").write_text(json.dumps({"events": [{"type": "tap", "time": 1, "x": 1, "y": 1}]}))
+            self.assertEqual(core.edit_readiness(run), {"events": True, "stage": False})
+            for name in ("stage/device-layer.png", "stage/screen-mask.png", "showtime.render.json"):
+                (run / name).write_bytes(b"x")
             self.assertEqual(core.edit_readiness(run), {"events": True, "stage": True})
             (run / "edit/events.json").write_text(json.dumps({"events": [{"type": "scroll", "time": 1}]}))
             self.assertFalse(core.edit_readiness(run)["events"])

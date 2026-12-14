@@ -202,7 +202,8 @@ function controls(){
   $('download').hidden=!current
   $('png').hidden=!custom||mode==='transparent'
   $('sourceInfo').textContent=current?.external?'Отдельный MP4. Для монтажа откройте проект или создайте задание для ИИ.':!v?'Выберите MP4 проекта':v.resolution+' · '+seconds(v)+(square?' · 60 fps':' · Зум требует 1920×1920 и 60 fps')
-  $('bgHint').textContent=mode==='transparent'?'Выберите кадр на шкале времени. Шахматная сетка не попадёт в PNG.':custom?'':'Для замены фона нужен мастер showtime.mp4 с исходными слоями.'
+  const noStage=square&&v?.id==='showtime.mp4'&&v.edit?.stage===false
+  $('bgHint').textContent=mode==='transparent'?'Выберите кадр на шкале времени. Шахматная сетка не попадёт в PNG.':custom?'':noStage?'В проекте ещё нет слоёв сцены (stage/device-layer.png, screen-mask.png) и отчёта рендера. Их готовит ИИ на этапе монтажа: нажмите «Продолжить с ИИ» в проекте.':'Для замены фона нужен мастер showtime.mp4 с исходными слоями.'
   $('zoom').disabled=!square||noEvents
   $('focus').disabled=!camera()
   $('amount').value=camera()?Number($('zoom').value).toFixed(2)+'×':noEvents?'Нет данных':'Выкл.'

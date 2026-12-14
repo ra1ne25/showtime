@@ -42,22 +42,22 @@ The 1920 × 1920 RGBA image preserves transparency. The checkerboard appears onl
 
 Use **Новое видео** to create a video from scratch: choose a simulator (boot it if needed),
 pick an installed app, describe the scenario, framing and recording limit, and create a Studio project.
-**Мои сценарии** reopens saved briefs. **Открыть приложение** launches the app (opens Simulator.app for the UDID, or on Xcode 27 Device Hub via `devices://device/open?id=<UDID>`) and **Начать запись**
+The project page then offers **Записать вручную**: **Открыть приложение** launches the app (opens Simulator.app for the UDID, or on Xcode 27 Device Hub via `devices://device/open?id=<UDID>`) and **Начать запись**
 records a manual draft of the whole simulator screen (with a warning, live timer and Stop button that
 stays available after closing the dialog or reloading the page; auto-stop at the limit). The draft
-`draft-*.mp4` is a rough draft, not an approved showtime take. **Задание для ИИ** on a saved scenario
+`draft-*.mp4` is a rough draft, not an approved showtime take. **Продолжить с ИИ** on the project page
 builds an RU/EN brief with `SKILL.md`, `run.json`, `studio-brief.json`, app, simulator and scenario paths.
 The gallery server exposes these steps as `POST /api/production/<action>` (`devices`, `apps`, `boot`,
 `projects`, `create`, `launch`, `record`, `status`, `stop`), locks folder changes while recording and
 runs `capture.shutdown()` on normal exit and SIGTERM.
 
 Use **Открыть MP4** to watch a standalone file outside a project. Direct effects rendering
-requires a project. Open **Задание для ИИ**, choose RU or EN and a task, check the local paths,
+requires a project. In the video editor open **Задание для ИИ**, choose RU or EN and a task, check the local paths,
 then edit and copy the prompt to your agent. Studio sends nothing automatically.
 
 A **project** is one folder (run) in the runs folder. It holds `run.json` (status and next step, written by upstream
 `scripts/showtime_run.py`), `studio-brief.json`, `draft-*.mp4`, `studio/activity.jsonl` and `studio/feedback.json`. People and
-agents work in the same folder. The gallery opens on the project home (cards, status, notes); **Медиатека** switches to videos and variants. Open a project card (or `?project=<id>`) for the project page: status, events, notes pinned to a video time and **Продолжить с ИИ**. Scenarios are in [GUIDE.en.md](GUIDE.en.md#projects-and-scenarios).
+agents work in the same folder. The gallery opens on the project home (cards, status, notes) with a sidebar: **Новое видео**, **Все проекты**, recent projects, **Папки**, **Диагностика**. Open a project card (or `?project=<id>`) for the project page: stage stepper, the next step, videos with their variants nested under the source, notes, events and **Продолжить с ИИ**. **Открыть в редакторе** opens the project's videos only; a note pinned to a frame is left from the editor with **Замечание**. Scenarios are in [GUIDE.en.md](GUIDE.en.md#projects-and-scenarios).
 
 For a foreground server run `studio/.venv/bin/python studio/server.py --open`
 and stop with Ctrl+C. Restart older servers after upgrading. The detached server

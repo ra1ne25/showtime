@@ -1,7 +1,7 @@
 'use strict'
 const $ = id => document.getElementById(id)
 const player = document.querySelector('video')
-const initial = new URLSearchParams(location.search).get('video')
+let initial = new URLSearchParams(location.search).get('video')
 const seconds = v => Number(v.duration ?? v.info?.duration ?? 0).toFixed(2)+' с'
 const summary = v => [v.external?'Файл':v.file?'Вариант':v.id==='showtime.mp4'?'Мастер':'Исходник',seconds(v),
   v.audit_passed===true?'Проверен':v.audit_passed===false?'Ошибка аудита':''].filter(Boolean).join(' · ')
@@ -24,30 +24,40 @@ function button(text, action){
 }
 
 let external=[],videos=[],current,variant,snapshot,busy=false,generation=0
+let screen='home',homeKey='',recentKey='',knownProjects=[],toastTimer=0
 const source=()=>videos.find(v=>v.path===$('source').value)
 const sources=()=>videos.filter(v=>!v.external&&!v.file&&v.run_id===$('run').value)
+function videoRow(v,child){
+  const b=button(v.name,()=>select(v))
+  b.className=child?'child':''
+  const note=document.createElement('small')
+  note.textContent=summary(v)
+  b.append(note)
+  b.title=v.path
+  b.setAttribute('aria-current',String(v===current))
+  return b
+}
+// Дерево: запись → её варианты. Вариант всегда лежит под своим исходником.
 function library(){
   const query=$('filter').value.trim().toLowerCase()
-  const matches=videos.filter(v=>(v.run_id+' '+v.name).toLowerCase().includes(query))
-  $('count').textContent=matches.length
-  $('items').replaceChildren()
-  for(const [name,items] of [['Исходники',matches.filter(v=>!v.file)],['Варианты',matches.filter(v=>v.file)]]){
-    if(!items.length) continue
-    const h=document.createElement('h3')
-    h.textContent=name+' · '+items.length
-    $('items').append(h)
-    for(const v of items){
-      const b=button(v.name,()=>select(v))
-      const note=document.createElement('small')
-      note.textContent=summary(v)
-      if($('run').length>1) note.textContent+=' · '+v.run_id
-      b.append(note)
-      b.title=v.path
-      b.setAttribute('aria-current',String(v===current))
-      $('items').append(b)
-    }
+  const inProject=videos.filter(v=>v.run_id===$('run').value)
+  const hit=v=>v.name.toLowerCase().includes(query)
+  const roots=inProject.filter(v=>!v.file)
+  const kidsOf=root=>inProject.filter(v=>v.file&&v.master===root.path)
+  const nodes=[]
+  for(const root of roots){
+    const kids=kidsOf(root)
+    const shownKids=hit(root)?kids:kids.filter(hit)
+    if(!hit(root)&&!shownKids.length) continue
+    nodes.push(videoRow(root,false),...shownKids.map(kid=>videoRow(kid,true)))
   }
-  if(!matches.length) $('items').textContent=videos.length?'Нет совпадений':'Нет доступных видео'
+  const lost=inProject.filter(v=>v.file&&!roots.some(root=>root.path===v.master)&&hit(v))
+  if(lost.length){
+    const h=document.createElement('h3')
+    h.textContent='Варианты без исходника · '+lost.length
+    nodes.push(h,...lost.map(v=>videoRow(v,false)))
+  }
+  $('items').replaceChildren(...(nodes.length?nodes:[emptyNote(inProject.length?'Нет совпадений':'В этом проекте пока нет видео')]))
 }
 $('filter').oninput=library
 
@@ -60,7 +70,7 @@ function setSource(path){
   $('time').max=Math.max(0,(active?.duration||0)-1/60)
   controls()
 }
-$('run').onchange=()=>select(sources()[0])
+$('run').onchange=()=>{const own=videos.filter(v=>v.run_id===$('run').value);select(own.find(v=>!v.file)||own[0])}
 $('source').onchange=()=>{if(source())select(source());else controls()}
 function select(v,keep=false){
   if(!v) return
@@ -94,7 +104,8 @@ function select(v,keep=false){
     v.sound_preset&&v.sound_preset+' '+Math.round((v.volume??1)*100)+'%',v.background&&'Фон '+v.background.split('/').pop(),v.size_mb&&v.size_mb+' МБ'].filter(Boolean).join('  ·  ')
   $('spec').className=v.audit_passed===false?'bad':'muted'
   $('link').hidden=Boolean(v.external)
-  if(!$('projectPage').open&&screen==='library') history.replaceState(null,'',v.external?location.pathname:'?'+new URLSearchParams({video:v.path}))
+  if(screen==='library') history.replaceState(null,'',videoUrl(v))
+  updateCrumbs()
   library()
 }
 async function refresh(target){
@@ -107,20 +118,18 @@ async function refresh(target){
   snapshot=next
   $('status').textContent=''
   const projects=data.runs.filter(r=>r.videos.length)
-  const previousRun=$('run').value
-  $('run').replaceChildren(...projects.map(r=>new Option(r.run_id,r.run_id)))
-  $('run').value=previousRun
-  videos=[...projects.flatMap(r=>r.videos.map(v=>({...v,name:v.id,run_id:r.run_id}))
+  videos=[...projects.flatMap(r=>r.videos.map(v=>({...v,name:v.id,run_id:r.run_id,edit:r.edit}))
     .sort((a,b)=>Number(b.id==='showtime.mp4')-Number(a.id==='showtime.mp4'))),
     ...data.exports.map(v=>({...v,path:v.file,name:v.name+'.mp4'})),...external]
+  renderRunOptions()
   if(!videos.length){
     current=null
     setSource(null)
     showVideo()
     player.removeAttribute('src')
     player.load()
-    $('project').textContent='Медиатека пуста'
-    $('title').textContent='Нажмите «Папки» и выберите проект с run.json'
+    $('project').textContent='Видео нет'
+    $('title').textContent='Нажмите «Папки» и выберите папку с проектами'
     for(const id of ['spec','path','sha']) $(id).textContent=''
     $('compare').hidden=true
     $('download').removeAttribute('href')
@@ -185,7 +194,8 @@ function palette(){
   }))
 }
 function controls(){
-  const v=source(), square=isSquare(v), custom=square&&v.id==='showtime.mp4'
+  const v=source(), square=isSquare(v), custom=square&&v.id==='showtime.mp4'&&v.edit?.stage!==false
+  const noEvents=Boolean(v)&&v.edit?.events===false
   if(!custom)mode='original'
   $('soundSettings').hidden=mode==='transparent'
   $('link').hidden=!current||Boolean(current.external)
@@ -193,9 +203,12 @@ function controls(){
   $('png').hidden=!custom||mode==='transparent'
   $('sourceInfo').textContent=current?.external?'Отдельный MP4. Для монтажа откройте проект или создайте задание для ИИ.':!v?'Выберите MP4 проекта':v.resolution+' · '+seconds(v)+(square?' · 60 fps':' · Зум требует 1920×1920 и 60 fps')
   $('bgHint').textContent=mode==='transparent'?'Выберите кадр на шкале времени. Шахматная сетка не попадёт в PNG.':custom?'':'Для замены фона нужен мастер showtime.mp4 с исходными слоями.'
-  $('zoom').disabled=!square
+  $('zoom').disabled=!square||noEvents
   $('focus').disabled=!camera()
-  $('amount').value=camera()?Number($('zoom').value).toFixed(2)+'×':'Выкл.'
+  $('amount').value=camera()?Number($('zoom').value).toFixed(2)+'×':noEvents?'Нет данных':'Выкл.'
+  $('preset').disabled=noEvents
+  if(noEvents)$('preset').value=''
+  $('eventsHint').textContent=noEvents?'Камера и звук кликов появятся, когда в проекте будет файл нажатий (events.json) и геометрия сцены. Их готовит ИИ на этапе монтажа: нажмите «Продолжить с ИИ» в проекте.':''
   for(const el of document.querySelectorAll('[data-mode]')){
     el.disabled=!custom
     el.setAttribute('aria-pressed',String(el.dataset.mode===mode))
@@ -245,6 +258,7 @@ function view(preview){
   document.querySelector('.stage').classList.toggle('alpha',preview&&mode==='transparent')
   $('fileInfo').hidden=player.hidden=preview
   $('frame').hidden=$('scrub').hidden=!preview
+  $('loading').className=''
   $('compare').hidden=preview||!(current?.file?source():variant)
   $('loading').textContent=''
 }
@@ -279,11 +293,15 @@ async function loadFrame(){
     if(frameUrl) URL.revokeObjectURL(frameUrl)
     frameUrl=URL.createObjectURL(blob)
     $('frame').src=frameUrl
+    $('frame').hidden=false
+    $('loading').className=''
     $('loading').textContent=''
   }catch(error){
     if(job.signal.aborted)return
     $('frame').removeAttribute('src')
-    $('loading').textContent=error.message
+    $('frame').hidden=true
+    $('loading').className='bad'
+    $('loading').textContent='Предпросмотр недоступен: '+error.message
   }
 }
 $('preview').onclick=edit
@@ -493,7 +511,6 @@ function promptText(){
   const en=$('language').value==='en'
   const tr=(ru,eng)=>en?eng:ru
   const goal=$('goal').value
-  if(goal==='brief'&&briefProject) return briefPrompt(en)
   const settings=source()?recipe():null
   const folderSpec=JSON.stringify({runs:previous.runs,exports:previous.exports})
   const lines=[
@@ -541,7 +558,6 @@ $('agent').onclick=async()=>{
     options[0].disabled=!source()||mode==='transparent'||$('render').disabled
     options[1].disabled=source()?.id!=='showtime.mp4'||$('preview').disabled
     options[2].disabled=options[3].disabled=!current
-    if(options[5]) options[5].disabled=!activePlan
     $('goal').value=!current?'discover':mode==='transparent'&&!options[1].disabled?'png':
       !options[0].disabled?'render':current.external?'prepare':'audit'
     updatePrompt()
@@ -563,7 +579,7 @@ $('copyPrompt').onclick=async()=>{
 poll()
 
 // ---------- Мастер «Новое видео» ----------
-let devList=[],appList=[],savedPlans=[],activePlan=null,briefProject=null,wizardWarned=false
+let devList=[],appList=[],savedPlans=[],activePlan=null,wizardWarned=false
 let captureWatch=null,captureBarBusy=false,activeCaptureState='idle'
 const prod=(action,data={})=>post('/api/production/'+action,data)
 const fmtElapsed=s=>{s=Math.max(0,Math.floor(s));return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')}
@@ -636,16 +652,19 @@ $('pickCode').onclick=async()=>{
   catch(error){ setProgress(error.message,true) }
 }
 
-function showWizardTab(tab){
-  const create=tab==='create'
-  $('createTab').setAttribute('aria-pressed',String(create))
-  $('existingTab').setAttribute('aria-pressed',String(!create))
+function wizardMode(mode){
+  const create=mode==='create'
+  $('wizTitle').textContent=create?'Новое видео':'Запись вручную'
   $('briefForm').hidden=!create
   $('plans').hidden=create
-  if(!create) loadPlans()
 }
-$('createTab').onclick=()=>showWizardTab('create')
-$('existingTab').onclick=()=>showWizardTab('existing')
+async function openManual(id){
+  setProgress(''); wizardWarned=false; $('record').textContent='Начать запись'
+  wizardMode('manual')
+  $('plan').hidden=true
+  $('wizard').showModal()
+  await loadPlans(id)
+}
 
 async function loadPlans(selectId){
   try{ savedPlans=await prod('projects') }
@@ -654,7 +673,7 @@ async function loadPlans(selectId){
   select.replaceChildren(...savedPlans.map(p=>new Option(p.brief.title||p.id,p.id)))
   if(!savedPlans.length){
     $('plan').hidden=true
-    setProgress('Сохранённых сценариев пока нет. Создайте проект на вкладке «Новый проект».')
+    setProgress('У этого проекта нет сценария Studio. Ручная запись доступна только для проектов, созданных в Studio.')
     return
   }
   const wanted=savedPlans.find(p=>p.id===(selectId||activePlan?.id))?.id||savedPlans[0].id
@@ -683,23 +702,15 @@ $('briefForm').onsubmit=async event=>{
   setProgress('Создаю проект…')
   try{
     const project=await prod('create',briefPayload())
-    await loadPlans(project.id)
-    showWizardTab('existing')
-    setProgress('Проект создан: '+project.path)
     snapshot=null
-    await refresh().catch(()=>{})
+    $('projectTitle').value=''
+    $('scenario').value=''
     $('wizard').close()
-    await openProjectPage(project.id)
+    await fetchProjects().catch(()=>{})
+    navigate('?'+new URLSearchParams({project:project.id}))
+    refresh().catch(()=>{})
   }catch(error){ setProgress(error.message,true) }
   finally{ validateBrief() }
-}
-
-$('sendBrief').onclick=()=>{
-  if(!activePlan)return
-  briefProject=activePlan
-  $('goal').value='brief'
-  updatePrompt()
-  $('ai').showModal()
 }
 
 $('launch').onclick=async()=>{
@@ -751,9 +762,11 @@ async function captureTick(){
       $('filter').value=''
       await refresh(st.file)
       $('status').textContent='Черновик сохранён: '+st.file.split('/').pop()
+      notify('Черновик сохранён: '+st.file.split('/').pop())
     }else if(st.state==='error'){
       stopCaptureWatch()
       $('status').textContent='Ошибка записи: '+(st.error||'неизвестная ошибка')
+      notify('Ошибка записи: '+(st.error||'неизвестная ошибка'),true)
     }
   }catch(error){
     stopCaptureWatch()
@@ -777,36 +790,19 @@ $('stop').onclick=async()=>{
 $('exitWizard').onclick=()=>$('wizard').close()
 $('newVideo').onclick=async()=>{
   setProgress(''); wizardWarned=false; $('record').textContent='Начать запись'
-  showWizardTab('create')
+  wizardMode('create')
   $('wizard').showModal()
   try{ await readFolders(); $('destination').textContent='Проект будет создан в папке: '+previous.runs }catch{}
   try{ await loadDevices(true) }catch(error){ setProgress(error.message,true) }
 }
 
-function briefPrompt(en){
-  const p=briefProject||activePlan
-  if(!p) return ''
-  const b=p.brief
-  const appDir=b.app_path||''
-  const deviceText=(b.device_name?b.device_name+' ':'')+'('+b.device+')'
-  const appText=(b.app_name?b.app_name+' ':'')+'('+b.app+')'
-  if(en) return [
-    'Continue creating this app demo video in the Showtime Studio project. First read SKILL.md: '+b.skill_path+' and docs/showtime-execution.md, docs/review-workflow.md.',
-    'Project: '+p.path+'\nrun.json: '+p.path+'/run.json\nBrief: '+p.path+'/studio-brief.json\nApp: '+appText+' · source: '+appDir+'\nSimulator: '+deviceText+'\nScenario: '+b.scenario+'\nLayout: '+b.layout+', recording limit: '+b.duration+' s',
-    'Continue inside the created project folder. studio-brief.json and a manual draft-*.mp4 are only a brief and a rough draft, not an approved final take. Follow docs/showtime-execution.md and docs/review-workflow.md: get the scenario approved, prepare materials, record the final take and export it. Do not fake approvals. Check AXe availability and FFmpeg 9 compatibility with upstream through studio/bin.'
-  ].join('\n\n')
-  return [
-    'Продолжи создание демо-видео в проекте Showtime Studio. Сначала прочитай SKILL.md: '+b.skill_path+' и docs/showtime-execution.md, docs/review-workflow.md.',
-    'Проект: '+p.path+'\nrun.json: '+p.path+'/run.json\nБриф: '+p.path+'/studio-brief.json\nПриложение: '+appText+' · исходники: '+appDir+'\nСимулятор: '+deviceText+'\nСценарий: '+b.scenario+'\nКадрирование: '+b.layout+', лимит записи: '+b.duration+' с',
-    'Продолжай в созданной папке проекта. studio-brief.json и ручной черновик draft-*.mp4 — это только бриф и черновик, а не согласованная финальная съёмка. Следуй docs/showtime-execution.md и docs/review-workflow.md: получи утверждение сценария, подготовь материалы, запиши финальный дубль и экспортируй. Не подделывай approvals. Проверь доступность AXe и совместимость FFmpeg 9 с upstream через studio/bin.'
-  ].join('\n\n')
-}
 prod('status').then(st=>{ if(st&&(st.state==='recording'||st.state==='finishing')) startCaptureWatch(st); else if(st) updateCaptureBar(st) }).catch(()=>{})
 
-// ---------- Проекты Studio: список и страница проекта ----------
+// ---------- Проекты Studio: навигация, главная, страница проекта ----------
 const STATUS_LABELS={planning:'Планирование',preparing:'Подготовка','ready-to-record':'Готов к записи',recorded:'Записано',editing:'Монтаж',rendered:'Отрендерено',delivered:'Передано'}
 const ACTOR_LABELS={user:'Вы',agent:'ИИ',studio:'Studio'}
-const pageState={id:null,key:'',token:0,timer:0,lang:'ru'}
+const STAGE_ORDER=Object.keys(STATUS_LABELS)
+const pageState={id:null,key:'',token:0,timer:0,lang:'ru',tab:'notes'}
 const workspace=(action,data={})=>post('/api/workspace/'+action,data)
 const plural=(n,one,few,many)=>n%10===1&&n%100!==11?one:n%10>=2&&n%10<=4&&(n%100<10||n%100>=20)?few:many
 const clock=t=>{const d=new Date(t);return isNaN(d)?'':String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
@@ -815,21 +811,102 @@ const timeAt=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')
 const fileName=p=>String(p).split(/[\\/]/).pop()
 const emptyNote=text=>{const p=document.createElement('p');p.className='muted';p.textContent=text;return p}
 const statusLabel=s=>STATUS_LABELS[s]||s||'Без статуса'
+const projectFor=v=>v?knownProjects.find(p=>p.id===v.run_id):undefined
+const projectName=id=>knownProjects.find(p=>p.id===id)?.title||id
+const projectUrl=id=>'?'+new URLSearchParams({project:id})
+const videoUrl=v=>v.external?location.pathname:'?'+new URLSearchParams({video:v.path})
+const byRecent=(a,b)=>String(b.last_activity||b.updated).localeCompare(String(a.last_activity||a.updated))
 
-let screen='library',homeKey=''
-const STAGE_ORDER=Object.keys(STATUS_LABELS)
+function notify(text,bad=false){
+  $('toast').textContent=text
+  $('toast').className=bad?'bad':''
+  clearTimeout(toastTimer)
+  toastTimer=setTimeout(()=>{$('toast').textContent=''},bad?9000:5000)
+}
+
+// Навигация: один адрес — один экран. «Назад» в браузере работает как в обычном приложении.
+function navigate(url,replace=false){
+  if(url!==location.pathname+location.search)(replace?history.replaceState:history.pushState).call(history,null,'',url)
+  route()
+}
+function route(){
+  const query=new URLSearchParams(location.search)
+  const id=query.get('project'), path=query.get('video')
+  if(id){setView('project');openProjectPage(id)}
+  else if(path){
+    initial=path
+    setView('library')
+    const v=videos.find(item=>item.path===path)
+    if(v)select(v)
+  }else setView('home')
+}
+window.onpopstate=route
 function setView(name){
+  if(screen==='project'&&name!=='project'){
+    clearInterval(pageState.timer)
+    pageState.id=null
+    pageState.key=''
+    $('pjPromptBox').open&&$('pjPromptBox').close()
+  }
+  const changed=screen!==name
   screen=name
   $('homeScreen').hidden=name!=='home'
+  $('projectPage').hidden=name!=='project'
   document.querySelector('main').hidden=name!=='library'
-  if(name==='home'){
-    if(!$('projectPage').open)history.replaceState(null,'',location.pathname)
-    homeKey=''
-    loadHome()
-  }else if(current&&!$('projectPage').open)history.replaceState(null,'',viewUrl())
+  $('openProjects').setAttribute('aria-current',String(name==='home'))
+  if(changed)$('content').scrollTop=0
+  if(name!=='project')document.title='Showtime Studio'
+  if(name==='home'){homeKey='';loadHome()}
+  if(name==='library')updateCrumbs()
+  renderRecent()
 }
+
+// Список проектов: источник для главной, боковой панели и хлебных крошек.
+async function fetchProjects(){
+  knownProjects=await workspace('list')
+  renderRecent()
+  updateCrumbs()
+  renderRunOptions()
+  return knownProjects
+}
+function renderRecent(){
+  const list=[...knownProjects].sort(byRecent).slice(0,8)
+  const key=JSON.stringify([list.map(p=>[p.id,p.title,p.status,p.open_feedback]),screen,pageState.id])
+  if(key===recentKey)return
+  recentKey=key
+  $('recent').replaceChildren(...(list.length?list.map(p=>{
+    const item=button('',()=>navigate(projectUrl(p.id)))
+    const dot=document.createElement('i')
+    dot.className='dot'+(p.open_feedback>0?' warn':['rendered','delivered'].includes(p.status)?' on':'')
+    const name=document.createElement('span')
+    name.textContent=p.title
+    item.append(dot,name)
+    item.title=p.title+' · '+statusLabel(p.status)
+    item.setAttribute('aria-current',String(screen==='project'&&pageState.id===p.id))
+    return item
+  }):[emptyNote('Проектов пока нет')]))
+}
+function renderRunOptions(){
+  const ids=[...new Set(videos.map(v=>v.run_id))]
+  const key=JSON.stringify(ids.map(id=>[id,projectName(id)]))
+  if(key===$('run').dataset.key)return
+  $('run').dataset.key=key
+  const previous=$('run').value
+  $('run').replaceChildren(...ids.map(id=>new Option(projectName(id),id)))
+  if(ids.includes(previous))$('run').value=previous
+  else if(current&&ids.includes(current.run_id))$('run').value=current.run_id
+}
+function updateCrumbs(){
+  const project=projectFor(current)
+  $('crumbProject').textContent=project?project.title:''
+  $('crumbProject').onclick=()=>project&&navigate(projectUrl(project.id))
+  $('crumbFile').textContent=current?(project?'':current.run_id+' › ')+current.name:''
+  $('noteBtn').disabled=!project||!current
+}
+
+// ---------- Главная: проекты ----------
 function projectCard(project){
-  const card=button('',()=>openProjectPage(project.id))
+  const card=button('',()=>navigate(projectUrl(project.id)))
   card.className='home-card'
   const title=document.createElement('strong')
   title.textContent=project.title
@@ -871,10 +948,10 @@ function projectCard(project){
 async function loadHome(){
   if(screen!=='home')return
   try{
-    const list=await workspace('list')
+    const list=await fetchProjects()
+    if(screen!=='home')return
     const query=$('homeFilter').value.trim().toLowerCase()
-    const shown=list.filter(p=>(p.title+' '+p.id).toLowerCase().includes(query))
-      .sort((a,b)=>String(b.last_activity||b.updated).localeCompare(String(a.last_activity||a.updated)))
+    const shown=list.filter(p=>(p.title+' '+p.id).toLowerCase().includes(query)).sort(byRecent)
     const key=JSON.stringify([shown,query])
     $('homeState').className=''
     $('homeState').textContent=list.length?(shown.length?'':'Нет совпадений'):'Проектов пока нет. Создайте первый кнопкой «Новое видео» или проверьте папку проектов в «Папки».'
@@ -885,7 +962,7 @@ async function loadHome(){
     const plus=document.createElement('strong')
     plus.textContent='+ Новое видео'
     const hint=document.createElement('small')
-    hint.textContent='Выберите симулятор и приложение, опишите сценарий и передайте ИИ'
+    hint.textContent='Выберите приложение, опишите сценарий и передайте ИИ'
     create.append(plus,hint)
     $('homeGrid').replaceChildren(create,...shown.map(projectCard))
   }catch(error){
@@ -893,41 +970,45 @@ async function loadHome(){
     $('homeState').className='bad'
   }
 }
-setInterval(()=>{if(screen==='home'&&!document.hidden&&!$('projectPage').open)loadHome()},4000)
+setInterval(()=>{if(screen==='home'&&!document.hidden)loadHome();else if(!document.hidden)fetchProjects().catch(()=>{})},4000)
 $('homeFilter').oninput=()=>loadHome()
-$('openProjects').onclick=()=>setView('home')
-$('homeLink').onclick=()=>setView('home')
-$('homeLink').onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();setView('home')}}
-$('openLibrary').onclick=()=>setView('library')
-$('homeLibrary').onclick=()=>setView('library')
+$('openProjects').onclick=()=>navigate(location.pathname)
+$('homeLink').onclick=()=>navigate(location.pathname)
 
-function viewUrl(){
-  return screen==='library'&&current&&!current.external?'?'+new URLSearchParams({video:current.path}):location.pathname
-}
+// ---------- Страница проекта ----------
 function setPageState(text,bad=false){
   $('pjState').textContent=text
   $('pjState').className=bad?'bad':''
 }
+function setPjTab(tab){
+  pageState.tab=tab
+  for(const item of document.querySelectorAll('#pjTabs button'))item.setAttribute('aria-pressed',String(item.dataset.tab===tab))
+  $('pjNotesPane').hidden=tab!=='notes'
+  $('pjActivity').hidden=tab!=='events'
+}
+for(const item of document.querySelectorAll('#pjTabs button'))item.onclick=()=>setPjTab(item.dataset.tab)
 async function openProjectPage(id){
-  if(!$('projectPage').open)$('projectPage').showModal()
+  if(pageState.id===id)return loadProject()
   pageState.id=id
   pageState.key=''
   pageState.token++
-  history.replaceState(null,'','?'+new URLSearchParams({project:id}))
   $('pjId').textContent=id
   $('pjTitle').textContent='Загружаем проект…'
   $('pjChip').textContent=''
   $('pjBlocked').hidden=true
-  for(const box of ['pjStages','pjFiles','pjActivity','pjFeedback'])$(box).replaceChildren()
+  for(const box of ['pjStages','pjFiles','pjActivity','pjFeedback','pjActions'])$(box).replaceChildren()
   $('pjNext').textContent=''
-  $('pjPromptBox').hidden=true
+  $('pjNotesTab').textContent='Замечания'
+  setPjTab('notes')
   setPageState('')
+  renderRecent()
   clearInterval(pageState.timer)
   pageState.timer=setInterval(()=>{if(!document.hidden)loadProject()},4000)
   await loadProject()
 }
 async function loadProject(){
   const id=pageState.id, token=++pageState.token
+  if(!id)return
   try{
     const data=await workspace('get',{id})
     if(token!==pageState.token||id!==pageState.id)return
@@ -936,7 +1017,12 @@ async function loadProject(){
     pageState.key=key
     renderProject(data)
   }catch(error){
-    if(token===pageState.token&&id===pageState.id)setPageState(error.message,true)
+    if(token!==pageState.token||id!==pageState.id)return
+    if(!pageState.key){
+      $('pjTitle').textContent='Не удалось открыть проект'
+      $('pjNext').textContent=error.message
+      $('pjActions').replaceChildren(button('К списку проектов',()=>navigate(location.pathname)))
+    }else setPageState(error.message,true)
   }
 }
 // Перерисовка списка: при обновлении лента прилипает к низу, только если пользователь там и был.
@@ -945,8 +1031,23 @@ function keepScroll(box,nodes,follow){
   box.replaceChildren(...nodes)
   box.scrollTop=follow&&atBottom?box.scrollHeight:top
 }
+// В редакторе проект открывается с мастера: рядом сразу видны его варианты.
+const isMaster=v=>fileName(v.id||v.path)==='showtime.mp4'
+function bestVideo(d){
+  const ordered=[...d.videos.filter(isMaster),...d.videos.filter(v=>!isMaster(v)&&!v.draft),...d.videos.filter(v=>v.draft),...d.variants.map(v=>({path:v.file}))]
+  return ordered[0]
+}
+function renderActions(d){
+  const nodes=[]
+  const best=bestVideo(d)
+  if(best)nodes.push(button('Открыть в редакторе',()=>navigate(videoUrl(best))))
+  if(d.brief&&!['rendered','delivered'].includes(d.status))nodes.push(button('Записать вручную',()=>openManual(d.id)))
+  if(nodes[0])nodes[0].className='primary'
+  $('pjActions').replaceChildren(...nodes)
+}
 function renderProject(d){
   $('pjTitle').textContent=d.title
+  document.title=d.title+' · Showtime Studio'
   $('pjChip').textContent=statusLabel(d.status)
   $('pjBlocked').textContent=d.blocked?'Заблокировано: '+d.blocked:''
   $('pjBlocked').hidden=!d.blocked
@@ -960,24 +1061,32 @@ function renderProject(d){
     }
     return item
   }))
-  $('pjNext').textContent='Следующий шаг: '+(d.next_step||'не указан')
+  $('pjNext').textContent=d.next_step||'Не указан'
+  renderActions(d)
   renderFiles(d)
   keepScroll($('pjActivity'),d.activity.length?d.activity.map(eventRow):[emptyNote('Событий пока нет')],true)
   const open=d.feedback.filter(i=>i.status==='open'), closed=d.feedback.filter(i=>i.status!=='open')
+  $('pjNotesTab').textContent='Замечания'+(open.length?' · '+open.length:'')
   keepScroll($('pjFeedback'),open.length+closed.length?[...open,...closed].map(feedbackRow):[emptyNote('Замечаний пока нет')],false)
 }
 function renderFiles(d){
   const nodes=[]
-  const group=(title,items)=>{if(items.length)nodes.push(emptyNote(title),...items)}
-  group('Видео',d.videos.map(file=>fileButton(file.id,[file.size_mb+' МБ',dateTime(file.modified),file.draft?'черновик':''].filter(Boolean).join(' · '),file.path)))
-  group('Варианты',d.variants.map(item=>fileButton(item.name,[seconds(item),item.audit_passed===true?'Проверен':item.audit_passed===false?'Ошибка аудита':''].filter(Boolean).join(' · '),item.file)))
-  $('pjFiles').replaceChildren(...(nodes.length?nodes:[emptyNote('Видео в папке проекта пока нет')]))
+  const kids=new Set()
+  for(const file of [...d.videos].sort((a,b)=>Number(isMaster(b))-Number(isMaster(a)))){
+    const own=d.variants.filter(item=>item.master===file.path)
+    own.forEach(item=>kids.add(item))
+    nodes.push(fileButton(file.id,[file.size_mb+' МБ',dateTime(file.modified),file.draft?'черновик':''].filter(Boolean).join(' · '),file.path,false),
+      ...own.map(item=>fileButton(item.name,[seconds(item),item.audit_passed===true?'Проверен':item.audit_passed===false?'Ошибка аудита':''].filter(Boolean).join(' · '),item.file,true)))
+  }
+  const lost=d.variants.filter(item=>!kids.has(item))
+  if(lost.length)nodes.push(emptyNote('Варианты без исходника'),...lost.map(item=>fileButton(item.name,seconds(item),item.file,false)))
+  $('pjFiles').replaceChildren(...(nodes.length?nodes:[emptyNote('Видео в папке проекта пока нет. Запишите черновик или передайте проект ИИ.')]))
 }
-function fileButton(name,note,path){
+function fileButton(name,note,path,child){
   const item=videos.find(v=>v.path===path)
-  const row=button(name,()=>{$('projectPage').close();setView('library');select(item)})
-  row.disabled=!item
-  row.title=item?path:'Этого файла нет в медиатеке Studio. Откройте его кнопкой «Открыть MP4».'
+  const row=button(name,()=>navigate(videoUrl(item||{path})))
+  if(child)row.className='child'
+  row.title=path
   const small=document.createElement('small')
   small.textContent=note
   row.append(small)
@@ -995,6 +1104,12 @@ function eventRow(event){
   row.append(at,who,text)
   return row
 }
+function jumpTo(path,at){
+  const item=videos.find(v=>v.path===path)
+  if(!item){notify('Это видео сейчас недоступно',true);return}
+  navigate(videoUrl(item))
+  player.addEventListener('loadedmetadata',()=>{player.currentTime=Math.min(at,player.duration||at)},{once:true})
+}
 function feedbackRow(item){
   const note=document.createElement('article')
   note.className='note'+(item.status==='done'?' closed':'')
@@ -1004,11 +1119,16 @@ function feedbackRow(item){
   kind.textContent=item.kind==='decision'?'Решение':'Замечание'
   const meta=document.createElement('span')
   meta.className='muted'
-  meta.textContent=[clock(item.time),item.at==null?'':'кадр '+timeAt(item.at),item.video?'видео '+fileName(item.video):''].filter(Boolean).join(' · ')
+  meta.textContent=[clock(item.time),item.video?fileName(item.video):''].filter(Boolean).join(' · ')
   head.append(kind,meta)
   const text=document.createElement('p')
   text.textContent=item.text
   note.append(head,text)
+  if(item.at!=null&&item.video){
+    const jump=button('Кадр '+timeAt(item.at)+' — перейти',()=>jumpTo(item.video,item.at))
+    jump.className='jump'
+    note.append(jump)
+  }
   if(item.status==='done'){
     const closed=document.createElement('small')
     closed.textContent='Готово'+(item.resolution?' · '+item.resolution:'')
@@ -1020,6 +1140,7 @@ async function resolveFeedback(feedbackId){
   try{
     await workspace('resolve',{id:pageState.id,feedback:feedbackId})
     setPageState('Замечание отмечено как готовое')
+    pageState.key=''
     await loadProject()
   }catch(error){setPageState(error.message,true)}
 }
@@ -1027,17 +1148,12 @@ async function sendFeedback(event){
   event.preventDefault()
   const text=$('pjText').value.trim()
   if(!text||!pageState.id)return
-  const payload={id:pageState.id,text,kind:$('pjKind').value}
-  if($('pjPin').checked){
-    payload.at=Number(player.currentTime.toFixed(2))
-    if(current?.path)payload.video=current.path
-  }
   $('pjSend').disabled=true
   try{
-    await workspace('feedback',payload)
+    await workspace('feedback',{id:pageState.id,text,kind:$('pjKind').value})
     if($('pjText').value.trim()===text)$('pjText').value=''
-    $('pjPin').checked=false
-    setPageState('Замечание сохранено в проекте')
+    setPageState('Сохранено в проекте')
+    pageState.key=''
     await loadProject()
   }catch(error){setPageState(error.message,true)}
   finally{$('pjSend').disabled=false}
@@ -1059,9 +1175,12 @@ for(const tab of document.querySelectorAll('#pjLang button')){
   }
 }
 $('pjContinue').onclick=()=>{
-  $('pjPromptBox').hidden=false
+  if(!pageState.id)return
+  $('pjPrompt').value=''
+  $('pjPromptBox').showModal()
   loadPrompt()
 }
+$('pjPromptClose').onclick=()=>$('pjPromptBox').close()
 $('pjCopy').onclick=async()=>{
   try{
     await navigator.clipboard.writeText($('pjPrompt').value)
@@ -1072,18 +1191,37 @@ $('pjCopy').onclick=async()=>{
   }
 }
 $('pjForm').onsubmit=sendFeedback
-$('pjClose').onclick=()=>$('projectPage').close()
-$('projectPage').onclose=()=>{
-  clearInterval(pageState.timer)
-  pageState.id=null
-  history.replaceState(null,'',viewUrl())
-}
+$('pjClose').onclick=()=>navigate(location.pathname)
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&pageState.id)loadProject()})
-$('openProject').onclick=()=>{
-  if(!activePlan)return
-  $('wizard').close()
-  openProjectPage(activePlan.id)
+
+// ---------- Замечание к кадру (из редактора) ----------
+let quick=null
+$('noteBtn').onclick=()=>{
+  const project=projectFor(current)
+  if(!project||!current)return
+  player.pause()
+  quick={id:project.id,title:project.title,video:current.path,at:Number(frameTime().toFixed(2))}
+  $('qnWhere').textContent='Проект «'+project.title+'» · '+current.name+' · кадр '+timeAt(quick.at)
+  $('qnText').value=''
+  $('qnState').textContent=''
+  $('quickNote').showModal()
 }
-const deepProject=new URLSearchParams(location.search).get('project')
-if(!initial)setView('home')
-if(deepProject)openProjectPage(deepProject)
+$('qnClose').onclick=()=>$('quickNote').close()
+$('qnForm').onsubmit=async event=>{
+  event.preventDefault()
+  const text=$('qnText').value.trim()
+  if(!text||!quick)return
+  $('qnSend').disabled=true
+  try{
+    await workspace('feedback',{id:quick.id,text,kind:'note',at:quick.at,video:quick.video})
+    $('quickNote').close()
+    notify('Замечание сохранено в проекте «'+quick.title+'»')
+    fetchProjects().catch(()=>{})
+  }catch(error){
+    $('qnState').textContent=error.message
+    $('qnState').className='bad'
+  }finally{$('qnSend').disabled=false}
+}
+
+fetchProjects().catch(()=>{})
+route()

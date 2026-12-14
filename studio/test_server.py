@@ -73,6 +73,13 @@ class GalleryTests(unittest.TestCase):
         missing = sorted({i for i in re.findall(r"\$\('([A-Za-z][\w-]*)'\)", script)} - set(ids))
         self.assertEqual(missing, [])
 
+    def test_gallery_script_never_reassigns_a_const(self):
+        import re
+        script = server.PAGE.with_name("gallery.js").read_text(encoding="utf-8")
+        names = re.findall(r"^const (\w+)\s*=", script, flags=re.M)
+        bad = [n for n in names if len(re.findall(rf"(?<![\w.$]){n}\s*=(?![=>])", script)) > 1]
+        self.assertEqual(bad, [])
+
     def test_unexpected_error_is_json_not_a_dropped_connection(self):
         with patch.object(server.core, "list_runs", side_effect=RuntimeError("boom")):
             status, body, _ = self.request("/api/works")
@@ -259,14 +266,13 @@ if __name__ == "__main__":
     def test_gallery_contains_wizard(self):
         page = server.PAGE.read_text(encoding="utf-8")
         for element in ("newVideo", "wizard", "devices", "apps", "scenario", "saveBrief",
-                        "launch", "record", "stop", "captureBar", "saved"):
+                        "launch", "record", "stop", "captureBar", "saved", "sidebar", "projectPage"):
             self.assertIn(f'id="{element}"', page)
         start = page.index('<dialog id="wizard">')
         dialog = page[start:page.index("</dialog>", start)]
         self.assertIn('id="newVideo"', page[:start])
         self.assertNotIn('id="captureBar"', dialog)
         self.assertIn('id="captureBar"', page[start:])
-        self.assertIn('value="brief"', page)
 
     def test_production_routes(self):
         with patch.object(server.production, "dispatch", return_value=[{"id": "dev"}]) as dispatch:

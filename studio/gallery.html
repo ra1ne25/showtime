@@ -6,31 +6,65 @@
 <link rel="icon" href="/favicon.ico" type="image/svg+xml">
 <link rel="stylesheet" href="/gallery.css">
 <script defer src="/gallery.js"></script>
-<header>
-<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="#c2f780" rx="9"/><path d="M9 9v14l10-7zM21 9v14" stroke="#171c11" fill="#171c11" stroke-width="2"/></svg>
-<strong id="homeLink" role="link" tabindex="0" title="К проектам">Showtime Studio</strong>
-<button id="newVideo">Новое видео</button><button id="openProjects">Проекты</button><button id="openLibrary">Медиатека</button><button class="push" id="agent">Задание для ИИ</button><button class="row" id="folders"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 7V5q0-2 2-2h5l3 3h8q2 0 2 2v10q0 2-2 2H4q-2 0-2-2ZM2 10h20"/></svg>Папки</button>
-<button id="diagnose">Диагностика</button>
-</header>
+<div id="app">
+<div id="sidebar" role="navigation" aria-label="Studio">
+<button id="homeLink" class="brand" title="Все проекты"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="#c2f780" rx="9"/><path d="M9 9v14l10-7zM21 9v14" stroke="#171c11" fill="#171c11" stroke-width="2"/></svg><strong>Showtime Studio</strong></button>
+<button class="primary" id="newVideo">+ Новое видео</button>
+<button class="side-item" id="openProjects">Все проекты</button>
+<h2 class="side-title">Недавние</h2>
+<div id="recent"></div>
+<div class="side-foot">
+<button class="side-item row" id="folders"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 7V5q0-2 2-2h5l3 3h8q2 0 2 2v10q0 2-2 2H4q-2 0-2-2ZM2 10h20"/></svg>Папки</button>
+<button class="side-item" id="diagnose">Диагностика</button>
+</div>
+</div>
+<div id="content">
 <section id="homeScreen" hidden aria-labelledby="homeTitle">
 <div class="home-bar"><h1 id="homeTitle">Проекты</h1>
-<input type="search" id="homeFilter" placeholder="Поиск по проектам" aria-label="Поиск по проектам">
-<button id="homeLibrary">Медиатека и варианты</button></div>
+<input type="search" id="homeFilter" placeholder="Поиск по проектам" aria-label="Поиск по проектам"></div>
 <p id="homeState" role="status"></p>
 <div id="homeGrid"></div>
 </section>
-<main>
-<nav aria-label="Медиатека">
-<h2>Медиатека <small id="count"></small></h2>
-<button id="openVideo">Открыть MP4</button>
+<section id="projectPage" hidden aria-labelledby="pjTitle">
+<div class="pj-top"><button class="plain" id="pjClose">← Все проекты</button><small id="pjId"></small>
+<button class="primary push" id="pjContinue">Продолжить с ИИ</button></div>
+<div class="pj-head"><h1 id="pjTitle"></h1><span id="pjChip" class="chip"></span></div>
+<p id="pjBlocked" class="banner" role="alert" hidden></p>
+<ol id="pjStages" aria-label="Стадии проекта"></ol>
+<div class="hero"><div><small>Следующий шаг</small><p id="pjNext"></p></div><div class="row" id="pjActions"></div></div>
+<div class="pj-grid">
+<div class="pj-main"><h2>Видео проекта</h2><div id="pjFiles"></div></div>
+<div class="pj-side">
+<div class="tabs" id="pjTabs" role="group" aria-label="Раздел"><button data-tab="notes" aria-pressed="true" id="pjNotesTab">Замечания</button><button data-tab="events" aria-pressed="false">События</button></div>
+<div id="pjNotesPane">
+<div id="pjFeedback" class="scroll"></div>
+<form id="pjForm">
+<label for="pjText">Новое замечание</label>
+<textarea id="pjText" maxlength="2000" required placeholder="Что поправить или что вы решили"></textarea>
+<div class="row"><select id="pjKind" aria-label="Тип"><option value="note">Замечание</option><option value="decision">Моё решение</option></select>
+<span id="pjState" role="status"></span><button class="primary push" id="pjSend" type="submit">Отправить</button></div>
+<p class="muted">Решение — ваши слова для ИИ. Studio само ничего не утверждает. Замечание к конкретному кадру оставляйте в редакторе.</p>
+</form>
+</div>
+<div id="pjActivity" class="scroll" role="log" aria-label="События проекта" hidden></div>
+</div>
+</div>
+</section>
+<main hidden>
+<nav aria-label="Видео проекта">
+<label class="top">Проект<select id="run"></select></label>
 <input type="search" id="filter" placeholder="Поиск по видео" aria-label="Поиск по видео">
 <div id="items"></div>
+<button id="openVideo">Открыть другой MP4…</button>
 </nav>
 <section>
 <div class="row bar">
-<div class="tabs"><button id="playback" aria-pressed="true">Видео</button><button id="preview" aria-pressed="false">Предпросмотр</button></div>
+<div class="crumbs"><button class="plain" id="crumbProject"></button><span id="crumbFile"></span></div>
 <button class="push" id="compare" hidden></button>
+<button id="noteBtn" title="Оставить замечание к текущему кадру">Замечание</button>
+<button id="agent">Задание для ИИ</button>
 </div>
+<div class="tabs view-tabs"><button id="playback" aria-pressed="true">Видео</button><button id="preview" aria-pressed="false">Предпросмотр</button></div>
 <div class="stage">
 <video controls playsinline loop preload="auto"></video>
 <img id="frame" hidden alt="Кадр с выбранными настройками">
@@ -54,8 +88,8 @@
 <aside>
 <div class="settings">
 <div class="row"><h2>Новый вариант</h2><button id="reset" class="plain push">Сбросить</button></div>
-<label>Проект<select id="run"></select></label>
-<label>Исходник<select id="source"></select></label>
+<p class="muted" id="editHint">Настройте фон, камеру и звук. Мастер-видео не изменится: получится отдельный файл.</p>
+<label hidden>Исходник<select id="source"></select></label>
 <small id="sourceInfo"></small>
 <hr>
 <h3>Фон</h3>
@@ -79,6 +113,7 @@
 <hr>
 <div class="row"><h3>Камера</h3><output class="push" id="amount"></output></div>
 <input type="range" min="1" max="2.5" value="1.42" step=".01" id="zoom" aria-label="Приближение">
+<small id="eventsHint"></small>
 <select id="focus" aria-label="Фокус"><option value="first-centered">Первый тап по центру</option><option value="target">К точке нажатия</option><option value="centered">Всегда по центру</option></select>
 <hr>
 <div id="soundSettings"><h3>Звук</h3>
@@ -94,6 +129,9 @@
 </footer>
 </aside>
 </main>
+</div>
+</div>
+<div id="toast" role="status"></div>
 <dialog id="diagnostics"><button class="push" id="close">Закрыть</button><h2>Проверка окружения</h2><div id="checks"></div></dialog>
 <dialog id="paths">
 <h2>Папки Studio</h2>
@@ -113,6 +151,7 @@
 </dialog>
 <dialog id="ai">
 <div class="row"><h2>Задание для ИИ</h2><button class="push" id="dismiss">Закрыть</button></div>
+<p class="muted">Что агент должен сделать с выбранным видео.</p>
 <div class="row">
 <select id="goal" aria-label="Задача">
 <option value="render">Создать вариант</option>
@@ -120,7 +159,6 @@
 <option value="audit">Проверить выбранное видео</option>
 <option value="prepare">Подготовить видео к монтажу</option>
 <option value="discover">Найти проекты и проверить папки</option>
-<option value="brief">Продолжить проект по сценарию Studio</option>
 </select>
 <select id="language" aria-label="Язык задания"><option value="ru">RU · Русский</option><option value="en">EN · English</option></select>
 </div>
@@ -130,10 +168,9 @@
 <div class="row"><span id="copyState" role="status"></span><button id="copyPrompt" class="primary push">Скопировать задание</button></div>
 </dialog>
 <dialog id="wizard">
-<div class="row"><h2>Новое видео</h2><button class="push" id="exitWizard">Закрыть</button></div>
-<div class="tabs" id="wizardTabs"><button id="createTab">Новый проект</button><button id="existingTab">Мои сценарии</button></div>
+<div class="row"><h2 id="wizTitle">Новое видео</h2><button class="push" id="exitWizard">Закрыть</button></div>
 <form id="briefForm">
-<h3>1. Симулятор iOS</h3>
+<h3>1. Приложение</h3>
 <div class="row"><select id="devices" aria-label="Симулятор" required></select><button type="button" id="reloadDevices">Обновить</button></div>
 <button type="button" id="boot" hidden>Запустить симулятор</button>
 <label>Приложение<input id="appSearch" type="search" placeholder="Имя или Bundle ID"></label>
@@ -143,59 +180,42 @@
 <div class="row"><input type="text" id="appFolder" placeholder="/Users/…/my-app" aria-label="Папка исходного кода">
 <button type="button" id="pickCode">Обзор</button></div></details>
 <hr>
-<h3>2. Сценарий</h3>
+<h3>2. Что показать</h3>
 <label>Название проекта<input type="text" id="projectTitle" maxlength="80" required placeholder="Например, Итоги года"></label>
-<label>Данные в кадре<select id="dataPolicy"><option value="ask">Спросить меня</option><option value="demo">Демо-аккаунт без личных данных</option><option value="current">Текущий аккаунт как есть</option></select></label>
-<label>Что показать в видео<textarea id="scenario" required maxlength="2500" placeholder="С какого экрана начать? Куда нажать? Какой результат показать и на сколько секунд задержаться?"></textarea></label>
+<label>Сценарий<textarea id="scenario" required maxlength="2500" placeholder="С какого экрана начать? Куда нажать? Какой результат показать и на сколько секунд задержаться?"></textarea></label>
+<label>Какие данные в кадре<select id="dataPolicy"><option value="ask">Спросить меня</option><option value="demo">Демо-аккаунт без личных данных</option><option value="current">Текущий аккаунт как есть</option></select></label>
+<details><summary>Параметры записи</summary>
 <div class="row"><label>Кадрирование<select id="layout"><option value="full">Телефон целиком</option><option value="crop-top">Верх экрана</option><option value="crop-bottom">Низ экрана</option></select></label>
-<label>Лимит записи, с<input id="duration" type="number" min="5" max="180" value="30" required></label></div>
+<label>Лимит записи, с<input id="duration" type="number" min="5" max="180" value="30" required></label></div></details>
 <p id="destination" class="muted"></p>
 <button class="primary" id="saveBrief" disabled>Создать проект</button>
 </form>
 <div id="plans" hidden>
-<select id="saved" aria-label="Сохранённые сценарии"></select>
+<select id="saved" aria-label="Проект" hidden></select>
 <div id="plan" hidden>
 <p id="deviceSummary"></p>
 <p id="story"></p>
 <small id="planPath"></small>
-<div class="row"><button id="openProject">Открыть проект</button></div>
-<h3>Передать агенту</h3>
-<p class="muted">Агент получит сценарий, приложение, симулятор и пути. Для автоматической постановки скопируйте задание и вставьте в чат с агентом.</p>
-<button id="sendBrief">Задание для ИИ</button>
 <hr>
-<h3>Записать черновик вручную</h3>
 <p class="muted">Откройте приложение и подготовьте первый экран. Начните запись и выполните сценарий в симуляторе. В MP4 попадёт весь экран выбранного симулятора, без микрофона. Запись остановится по лимиту или по кнопке.</p>
 <div class="row"><button id="launch">Открыть приложение</button><button class="primary" id="record">Начать запись</button></div>
 </div>
 </div>
 <p id="progress" role="status"></p>
 </dialog>
-<dialog id="projectPage" aria-labelledby="pjTitle">
-<div class="row"><small id="pjId"></small><button class="push" id="pjClose">Закрыть</button></div>
-<h2 id="pjTitle"></h2>
-<span id="pjChip" class="chip"></span>
-<p id="pjBlocked" class="banner" role="alert" hidden></p>
-<ol id="pjStages" aria-label="Стадии проекта"></ol>
-<p id="pjNext"></p>
-<div class="pj-block">
-<button id="pjContinue">Продолжить с ИИ</button>
-<div id="pjPromptBox" hidden>
+<dialog id="pjPromptBox" aria-label="Продолжить с ИИ">
+<div class="row"><h2>Продолжить с ИИ</h2><button class="push" id="pjPromptClose">Закрыть</button></div>
+<p class="muted">Скопируйте текст и вставьте в чат с агентом. Он продолжит работу в папке проекта.</p>
 <div class="row"><div class="tabs" id="pjLang" role="group" aria-label="Язык промпта"><button data-lang="ru" aria-pressed="true">RU</button><button data-lang="en" aria-pressed="false">EN</button></div><span id="pjPromptState" class="muted" role="status"></span></div>
 <textarea id="pjPrompt" aria-label="Промпт для ИИ" spellcheck="false"></textarea>
 <div class="row"><button class="primary push" id="pjCopy">Скопировать</button></div>
-</div>
-</div>
-<div class="pj-block"><h3>Файлы</h3><div id="pjFiles"></div></div>
-<div class="pj-block"><h3>События</h3><div id="pjActivity" class="scroll" role="log" aria-label="События проекта"></div></div>
-<div class="pj-block"><h3>Замечания</h3><div id="pjFeedback" class="scroll"></div></div>
-<form id="pjForm" class="pj-block">
-<h3>Новое замечание</h3>
-<label for="pjText">Текст</label>
-<textarea id="pjText" maxlength="2000" required></textarea>
-<div class="row"><label>Тип<select id="pjKind"><option value="note">Замечание</option><option value="decision">Моё решение</option></select></label>
-<label class="check"><input type="checkbox" id="pjPin">Привязать к текущему кадру</label></div>
-<div class="row"><span id="pjState" role="status"></span><button class="primary push" id="pjSend" type="submit">Отправить</button></div>
-<p class="muted">Решение — ваши слова для ИИ. Studio само ничего не утверждает.</p>
+</dialog>
+<dialog id="quickNote" aria-label="Замечание к кадру">
+<form method="dialog" id="qnForm">
+<div class="row"><h2>Замечание к кадру</h2><button type="button" class="push" id="qnClose">Закрыть</button></div>
+<p class="muted" id="qnWhere"></p>
+<textarea id="qnText" maxlength="2000" required placeholder="Что здесь поправить?"></textarea>
+<div class="row"><span id="qnState" role="status"></span><button class="primary push" id="qnSend" type="submit">Сохранить</button></div>
 </form>
 </dialog>
 <div id="captureBar" hidden><div class="row"><strong id="elapsed"></strong><button class="push" id="stop">Остановить запись</button></div></div>

@@ -58,22 +58,22 @@ For zoom or sound, Studio reads edited tap events from `artifacts.events` in `ru
 
 ## Create a video from scratch
 
-The **Новое видео** (New video) button in the header opens the wizard; it is available even when the library is empty.
+The **+ Новое видео** (New video) button in the left sidebar opens the wizard; it is always available, even with no projects.
 
 1. **Новый проект** (New project) tab: choose an iOS simulator (a running one is marked «запущен»). For a shut-down device click **Запустить симулятор** and wait for it to boot; **Обновить** refreshes the list.
 2. When the simulator is running its installed apps load; filter by name or bundle ID. Optionally set the app source folder with **Обзор**.
 3. Fill **Название проекта** (title) and **Что показать в видео** (scenario: starting screen, taps, visible result), choose framing and the recording limit, then click **Создать проект**. Studio creates a `studio-…` folder in the runs folder with `run.json`, `studio-brief.json` and status `planning`. A project cannot be created inside another project.
-4. The **Мои сценарии** (My scenarios) tab lists saved projects; select one to see its device, app, scenario text and project path.
+4. The project page opens after creation. **Записать вручную** (Record manually) in the next-step block shows the device, app, scenario text and project path.
 5. **Открыть приложение** (Open app) launches the app on the chosen simulator. Studio locates Simulator.app from the active Xcode (`xcode-select -p`) and opens it for that UDID; Xcode 27 replaces it with Device Hub and opens the selected simulator through the deep link `devices://device/open?id=<UDID>`. If neither window app is present, the app still launches via `simctl launch` and success is confirmed by the running process — an opened window alone is not treated as a launch.
 6. **Начать запись** (Start recording) first warns that the whole simulator screen is captured, without microphone. Click **Подтвердить запись** (Confirm). The dialog closes and a bottom bar shows a timer and **Остановить запись** (Stop); it stays available after closing the dialog and after reloading the page. Recording stops automatically at the limit. Folders cannot be changed while recording.
 7. The `draft-*.mp4` appears in the project and opens in the gallery. It is only a manual draft, not an approved final showtime take.
-8. **Задание для ИИ** on a saved scenario generates an RU/EN brief with paths to `SKILL.md`, `run.json`, `studio-brief.json`, the app, simulator and scenario. The agent continues inside the created project folder following `docs/showtime-execution.md` and `docs/review-workflow.md` without faking approvals, and checks AXe and FFmpeg 9 compatibility through `studio/bin`.
+8. **Продолжить с ИИ** on the project page generates an RU/EN brief with paths to `SKILL.md`, `run.json`, `studio-brief.json`, the app, simulator and scenario. The agent continues inside the created project folder following `docs/showtime-execution.md` and `docs/review-workflow.md` without faking approvals, and checks AXe and FFmpeg 9 compatibility through `studio/bin`.
 
 ## Open a standalone MP4 and prepare an AI task
 
 Click **Открыть MP4** (Open MP4) to select a local file outside a project. You can watch the clip and prepare instructions for an agent even if your library is empty. Rendering effects directly in Studio requires a showtime project.
 
-Open **Задание для ИИ** (AI task), choose **RU** or **EN**, then select a task. Check the local paths, edit the text and copy it to the clipboard. Studio sends nothing automatically. Paste the instructions into a chat with an agent that has access to the files. The clipboard contains only text.
+Open a video in the editor and click **Задание для ИИ** (AI task), choose **RU** or **EN**, then select a task. Check the local paths, edit the text and copy it to the clipboard. Studio sends nothing automatically. Paste the instructions into a chat with an agent that has access to the files. The clipboard contains only text.
 
 ## Projects and scenarios
 
@@ -89,7 +89,7 @@ A project is one folder (run) in the runs folder. Everything about it lives ther
 
 Status moves in this order: `planning` → `preparing` → `ready-to-record` → `recorded` → `editing` → `rendered` → `delivered`.
 
-The gallery opens on the project home: one card per project with its status, a progress bar, the next step, open notes and the last event, plus a **+ Новое видео** card and a search box. **Медиатека** in the header (or **Медиатека и варианты**) switches to the library of videos and variants, and **Проекты** or the Showtime Studio title brings you back. Open a project from its card, or by link: `http://127.0.0.1:8765/?project=<id>`. The project page shows the stage stepper, the next step, a blocker banner, files (click a video to open it in the gallery), the event feed, notes and a form for new ones, and **Продолжить с ИИ**, which builds a ready prompt in RU or EN. It refreshes every 4 seconds while it is open. The same data is available to agents through MCP tools and to scripts through the local API: JSON `POST` requests from this computer only, at `/api/workspace/<action>`.
+The gallery opens on the projects screen: one card per project with its status, a progress bar, the next step, open notes and the last event, plus a **+ Новое видео** card and a search box. A permanent left sidebar holds **+ Новое видео**, **Все проекты** (All projects), recent projects, **Папки** (Folders) and **Диагностика** (Diagnostics). There is no global media library: videos always open inside their project. Open a project from its card, or by link: `http://127.0.0.1:8765/?project=<id>`. The project page shows the stage stepper, a next-step block with the main actions (**Открыть в редакторе**, **Записать вручную**), a blocker banner, the project's videos (variants nested under their source), notes and events in tabs, and **Продолжить с ИИ**, which builds a ready prompt in RU or EN. The editor opens from a project: the list on the left holds only that project's videos, and breadcrumbs lead back. The browser's Back button works like in a normal app. It refreshes every 4 seconds while it is open. The same data is available to agents through MCP tools and to scripts through the local API: JSON `POST` requests from this computer only, at `/api/workspace/<action>`.
 
 | Action | Body | Result |
 | --- | --- | --- |
@@ -102,8 +102,8 @@ The gallery opens on the project home: one card per project with its status, a p
 
 ### 1. Create a project and hand it to an agent
 
-1. Open **Новое видео** → **Новый проект**, fill in the title, scenario, framing, limit and **Данные в кадре**, then click **Создать проект**. The project starts at `planning` and its page opens.
-2. Open the saved scenario in **Мои сценарии** and click **Задание для ИИ**. Copy the prompt into an agent that can read the project folder. Alternatively, give the agent the project id and tell it to call `get_project`.
+1. Click **+ Новое видео**, fill in the title, scenario, framing, limit and **Данные в кадре**, then click **Создать проект**. The project starts at `planning` and its page opens.
+2. On the project page click **Продолжить с ИИ**. Copy the prompt into an agent that can read the project folder. Alternatively, give the agent the project id and tell it to call `get_project`.
 
 ### 2. Watch the agent work
 
@@ -115,7 +115,7 @@ Nothing depends on the previous chat. Call `get_project` from any MCP client, or
 
 ### 4. Leave a note at a moment in the video
 
-Play the video to the moment, open the project page, tick **Привязать к текущему кадру**, write the note and click **Отправить**. Through the API send a `feedback` request with `kind: "note"`, the text, `at` in seconds and the video file name (for example `draft-….mp4`). The note stays `open` until an agent calls `resolve_feedback` or the person marks it `done` through `resolve`.
+Open the video in the editor, stop on the frame, click **Замечание**, write the note and save: it is pinned to the frame and the project shows a «Кадр … — перейти» (jump to frame) link. General notes and decisions are written on the project page. Through the API send a `feedback` request with `kind: "note"`, the text, `at` in seconds and the video file name (for example `draft-….mp4`). The note stays `open` until an agent calls `resolve_feedback` or the person marks it `done` through `resolve`.
 
 ### 5. Record a decision on a scenario
 

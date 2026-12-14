@@ -29,6 +29,30 @@ class LibraryTests(unittest.TestCase):
             self.assertEqual([v["id"] for v in runs[0]["videos"]], ["showtime.mp4"])
 
 
+class EditReadinessTests(unittest.TestCase):
+    def test_editor_only_offers_what_the_run_can_do(self):
+        with tempfile.TemporaryDirectory() as td:
+            run = Path(td)
+            (run / "run.json").write_text(json.dumps({"artifacts": {}}))
+            self.assertEqual(core.edit_readiness(run), {"events": False, "stage": False})
+            (run / "stage").mkdir()
+            (run / "stage/geometry.json").write_text(json.dumps({"screen": [0, 0, 100, 200]}))
+            self.assertEqual(core.edit_readiness(run), {"events": False, "stage": True})
+            (run / "edit").mkdir()
+            (run / "edit/events.json").write_text(json.dumps({"events": [{"type": "tap", "time": 1, "x": 1, "y": 1}]}))
+            self.assertEqual(core.edit_readiness(run), {"events": True, "stage": True})
+            (run / "edit/events.json").write_text(json.dumps({"events": [{"type": "scroll", "time": 1}]}))
+            self.assertFalse(core.edit_readiness(run)["events"])
+
+    def test_list_runs_reports_readiness(self):
+        with tempfile.TemporaryDirectory() as td:
+            run = Path(td) / "r"
+            run.mkdir()
+            (run / "run.json").write_text("{}")
+            with patch.object(core, "runs_root", return_value=Path(td)):
+                self.assertEqual(core.list_runs()[0]["edit"], {"events": False, "stage": False})
+
+
 class BackgroundTests(unittest.TestCase):
     def setUp(self):
         size = patch.multiple(core, W=12, H=12)

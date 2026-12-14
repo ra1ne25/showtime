@@ -153,6 +153,19 @@ def run_events(run_dir: Path) -> list[dict]:
     return []
 
 
+def edit_readiness(run_dir: Path) -> dict:
+    """What the editor may offer for this run: camera/sound need tap events, backgrounds need stage geometry."""
+    r = _load_json(run_dir / "run.json", {}) or {}
+    art = r.get("artifacts", {})
+    candidates = [run_dir / art["events"]] if art.get("events") else []
+    candidates += [run_dir / "edit2/events.json", run_dir / "edit/events.json"]
+    ev = next(((_load_json(c) or {}) for c in candidates if c.is_file()), {})
+    geo = _load_json(run_dir / "stage/geometry.json") or {}
+    stage = bool(geo.get("screen"))
+    taps = any(e.get("type", "tap") == "tap" and "time" in e for e in ev.get("events", []) if isinstance(e, dict))
+    return {"events": taps and stage, "stage": stage}
+
+
 def events_for_master(run_dir: Path, master: Path) -> dict:
     """Return coordinate_space, events, and stage geometry mapped to master timeline."""
     r = _load_json(run_dir / "run.json", {}) or {}
@@ -214,7 +227,7 @@ def list_runs(only: str | None = None) -> list[dict]:
         out.append({"run_id": d.name, "dir": str(d), "status": r.get("status"), "next_step": r.get("next_step"),
                     "app_path": r.get("app_path"), "simulator": r.get("simulator"),
                     "story": story.get("context", ""), "scenario_id": sc.get("scenario_id"),
-                    "videos": vids})
+                    "edit": edit_readiness(d), "videos": vids})
     return out
 
 

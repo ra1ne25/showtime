@@ -12,7 +12,7 @@ Use the first line as the command and the second as its only argument. Name the 
 
 ## Generate a prompt in the browser
 
-Choose a project or use **Открыть MP4** to watch a standalone clip. Open **Задание для ИИ**, choose **EN** or **RU** and a task, then review the local paths and edit the prompt. Copy it into your agent chat. Studio sends nothing automatically. The agent needs access to the referenced files. Direct effects rendering in Studio requires a project.
+Open a project and its video in the editor (or **Открыть другой MP4…** for a standalone clip). Click **Задание для ИИ**, choose **EN** or **RU** and a task, then review the local paths and edit the prompt. Copy it into your agent chat. Studio sends nothing automatically. The agent needs access to the referenced files. Direct effects rendering in Studio requires a project.
 
 ## Prompts to copy
 
@@ -144,4 +144,4 @@ Set `open` to `false` to get the local URL without opening a browser window.
 
 ### Continue a Studio brief
 
-The **Задание для ИИ** button on a saved scenario hands the brief to an agent with paths to `SKILL.md`, `run.json`, `studio-brief.json`, the app, simulator and scenario. The agent continues in the project folder. The brief and a manual `draft-*.mp4` are not an approved final take: follow `docs/showtime-execution.md` and `docs/review-workflow.md`, get the scenario approved and never fake approvals.
+The **Продолжить с ИИ** button on the project page hands the brief to an agent with paths to `SKILL.md`, `run.json`, `studio-brief.json`, the app, simulator and scenario. The agent continues in the project folder. The brief and a manual `draft-*.mp4` are not an approved final take: follow `docs/showtime-execution.md` and `docs/review-workflow.md`, get the scenario approved and never fake approvals.

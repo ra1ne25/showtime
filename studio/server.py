@@ -26,6 +26,7 @@ import studio_core as core
 import capture
 import folders
 import production
+import workspace
 from version import API, VERSION
 
 PORT = int(os.environ.get("SHOWTIME_STUDIO_PORT", "8765"))
@@ -193,9 +194,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self._local():
             return self._json(403, {"error": "Use the local Studio origin"})
         action = None
+        space = None
         if self.path.startswith("/api/production/"):
             action = self.path.removeprefix("/api/production/")
             if action not in PRODUCTION_ACTIONS:
+                return self._json(404, {"error": "Unknown endpoint"})
+        elif self.path.startswith("/api/workspace/"):
+            space = self.path.removeprefix("/api/workspace/")
+            if space not in workspace.ACTIONS:
                 return self._json(404, {"error": "Unknown endpoint"})
         elif self.path not in ("/api/render", "/api/preview", "/api/png", "/api/folders", "/api/choose",
                                "/api/browse", "/api/select-video"):
@@ -224,6 +230,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if action is not None:
                 return self._json(200, production.dispatch(action, data))
+            if space is not None:
+                return self._json(200, workspace.dispatch(space, data))
             if self.path == "/api/select-video":
                 return self._json(200, select_video(data))
             if self.path == "/api/browse":

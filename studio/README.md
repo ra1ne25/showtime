@@ -55,6 +55,10 @@ Use **Открыть MP4** to watch a standalone file outside a project. Direct 
 requires a project. Open **Задание для ИИ**, choose RU or EN and a task, check the local paths,
 then edit and copy the prompt to your agent. Studio sends nothing automatically.
 
+A **project** is one folder (run) in the runs folder. It holds `run.json` (status and next step, written by upstream
+`scripts/showtime_run.py`), `studio-brief.json`, `draft-*.mp4`, `studio/activity.jsonl` and `studio/feedback.json`. People and
+agents work in the same folder. Open **Проекты** (or `?project=<id>`) for the project page: status, events, notes pinned to a video time and **Продолжить с ИИ**. Scenarios are in [GUIDE.en.md](GUIDE.en.md#projects-and-scenarios).
+
 For a foreground server run `studio/.venv/bin/python studio/server.py --open`
 and stop with Ctrl+C. Restart older servers after upgrading. The detached server
 logs to `studio/server.log` (rotated to `server.log.old` at 2 MB). Use absolute paths for directory overrides.
@@ -72,6 +76,10 @@ logs to `studio/server.log` (rotated to `server.log.old` at 2 MB). Use absolute 
 2. Use `list_works` to identify the exact run and master.
 3. Call `render_variant`. Omit `name` for an automatic name. An explicit name replaces that variant.
 4. Check `audit.passed` and `audit.failures`. For AAC output, the audit checks a lossless video-only remux. Audio metadata is reported separately. Share `gallery_url` for comparison or `preview_media` for playback. If startup fails, return `file` and `preview_error`.
+
+For a project, call `get_project` first. Move the status with `scripts/showtime_run.py note`, write events with `project_log`
+and close the person's notes with `resolve_feedback`. Studio never creates approvals; a decision the person typed is
+only a quoted source for `review_gate.py`.
 
 ## What it does
 
@@ -127,6 +135,10 @@ Tools:
 | `export_png` | Export one frame from the project-root `showtime.mp4` with stage files. Requires `run` and `time` in seconds. Optional `zoom` accepts a boolean or object. Optional `background` defaults to `transparent` and also accepts a color, gradient or PNG/JPEG path. Returns `file` and `sha256`. |
 | `audit_video` | `render_quality.py` delivery audit for an arbitrary MP4 path. |
 | `preview_url` | Start the local gallery if needed and return its URL (`http://127.0.0.1:8765/`), optionally open it. |
+| `list_projects` | Projects in the runs folder with status, next step, number of open notes and last activity. |
+| `get_project` | Whole project state in one call: brief (including `data_policy`), status, next step, artifacts, videos, variants, recent activity, open notes and decisions. Start here. |
+| `project_log` | Write an event for the person: `run`, `message` (up to 500 characters) and `kind` (`info`, `progress`, `question`, `blocked`, `done`, `error`). Does not change status or approvals. |
+| `resolve_feedback` | Mark a note as handled: `run`, `id` (from `get_project`), optional `note` (up to 500 characters). |
 
 Example call:
 

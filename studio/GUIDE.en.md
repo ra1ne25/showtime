@@ -75,6 +75,62 @@ Click **Открыть MP4** (Open MP4) to select a local file outside a project
 
 Open **Задание для ИИ** (AI task), choose **RU** or **EN**, then select a task. Check the local paths, edit the text and copy it to the clipboard. Studio sends nothing automatically. Paste the instructions into a chat with an agent that has access to the files. The clipboard contains only text.
 
+## Projects and scenarios
+
+A project is one folder (run) in the runs folder. Everything about it lives there, so a person and an agent can pick it up without a shared chat.
+
+| File | Written by | Contents |
+| --- | --- | --- |
+| `run.json` | upstream `scripts/showtime_run.py` (Studio calls it when it creates a project) | Status and next step. Studio does not edit it afterwards. |
+| `studio-brief.json` | Studio | Title, scenario, device, app, layout, duration, optional `app_path` and `data_policy`. |
+| `draft-*.mp4` | Studio, from a manual recording | Rough draft, not an approved take. |
+| `studio/activity.jsonl` | Studio, the local API and agents (`project_log`) | Event feed. Older lines are dropped above 512 KB, and the last 500 are kept. |
+| `studio/feedback.json` | Studio, from the person's notes | Notes and decisions with status `open` or `done`. |
+
+Status moves in this order: `planning` → `preparing` → `ready-to-record` → `recorded` → `editing` → `rendered` → `delivered`.
+
+Open **Проекты** in the header to see every project, or open one by link: `http://127.0.0.1:8765/?project=<id>`. The project page shows the stage stepper, the next step, a blocker banner, files (click a video to open it in the gallery), the event feed, notes and a form for new ones, and **Продолжить с ИИ**, which builds a ready prompt in RU or EN. It refreshes every 4 seconds while it is open. The same data is available to agents through MCP tools and to scripts through the local API: JSON `POST` requests from this computer only, at `/api/workspace/<action>`.
+
+| Action | Body | Result |
+| --- | --- | --- |
+| `list` | none | All projects. |
+| `get` | `{"id": "<project>"}` | Full state, the same as `get_project`. |
+| `prompt` | `{"id": "<project>", "lang": "ru"}` or `"en"` | A ready prompt for a new agent: folder, open notes, last five events, data policy. |
+| `log` | `{"id": "<project>", "message": "..."}` | An event written as `user`. |
+| `feedback` | `{"id": "<project>", "text": "...", "kind": "note"}` (or `"decision"`), optional `"at"` (seconds, 0 to 86400) and `"video"` (file name) | A note or decision with status `open`. |
+| `resolve` | `{"id": "<project>", "feedback": "<note id>", "note": "optional"}` | Marks the note `done`. |
+
+### 1. Create a project and hand it to an agent
+
+1. Open **Новое видео** → **Новый проект**, fill in the title, scenario, framing, limit and **Данные в кадре**, then click **Создать проект**. The project starts at `planning` and its page opens.
+2. Open the saved scenario in **Мои сценарии** and click **Задание для ИИ**. Copy the prompt into an agent that can read the project folder. Alternatively, give the agent the project id and tell it to call `get_project`.
+
+### 2. Watch the agent work
+
+The agent writes short events with `project_log`, such as what it is doing, a question or a blocker. They appear in the **События** feed on the project page; a blocker shows as a red banner until the agent reports progress. The file is `studio/activity.jsonl`, and `get_project` returns the same events in `activity`.
+
+### 3. Come back later or change agents
+
+Nothing depends on the previous chat. Call `get_project` from any MCP client, or request `prompt` through the API for a ready continue prompt. Paste it into the new agent. The agent moves the status with `scripts/showtime_run.py note`, writes events with `project_log` and closes notes with `resolve_feedback`.
+
+### 4. Leave a note at a moment in the video
+
+Play the video to the moment, open the project page, tick **Привязать к текущему кадру**, write the note and click **Отправить**. Through the API send a `feedback` request with `kind: "note"`, the text, `at` in seconds and the video file name (for example `draft-….mp4`). The note stays `open` until an agent calls `resolve_feedback` or the person marks it `done` through `resolve`.
+
+### 5. Record a decision on a scenario
+
+Studio does not approve anything. On the project page choose **Моё решение** in the form (or send a `feedback` request with `kind: "decision"`). The person's words are stored as typed. The agent may quote them as the source (`source: "Showtime Studio project"`, reference: the note id). It still records the real approval with `review_gate.py`, and only for the scenario version that was shown (`manifest_sha256`). If there is no decision for that version, the agent asks the person.
+
+### 6. Check which data appears on screen
+
+The brief field `data_policy` takes one of three values:
+
+- `demo`: only a demo account with no personal names.
+- `current`: the current account as it is. Any save creates a real record.
+- `ask`: not decided. The agent asks which account to use before recording, and saves nothing to real data.
+
+The wizard asks this in **Данные в кадре**; the default is `ask`. When the field is missing from an older brief, Studio treats it as `ask`.
+
 ## Make and compare a variant
 
 1. Select **Проект** (Project), then pick a project MP4 under **Исходник** (Source). Start with `showtime.mp4`. Zoom requires 1920 × 1920 video at 60 fps. If you use a different clip, check that the edited tap times match the footage.

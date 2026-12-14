@@ -46,6 +46,10 @@ Replace `demo` with a run ID from `list_works`. Substitute your own paths.
 
 > Run doctor, get_folders and list_works without filters. Count projects, videos and exports separately. Report any error text. If no projects appear, ask where run.json is located. Leave settings unchanged and skip rendering.
 
+### Continue a project
+
+> Continue the Showtime Studio video project. Project folder: /Users/you/showtime-runs/studio-…, project id: studio-…. Start with get_project. Work only inside the project folder. Do not invent on-screen data: follow data_policy in studio-brief.json. Move the status with scripts/showtime_run.py note, write events with project_log and mark handled notes with resolve_feedback. Do not confirm decisions for me: if there is no decision for the scenario version that was shown, ask.
+
 ## MCP examples
 
 After initialization, send one JSON-RPC message per line over stdio. A complete tool call looks like this.

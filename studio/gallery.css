@@ -146,3 +146,51 @@ textarea{width:100%;height:clamp(180px,44vh,510px);margin:7px 0 10px;resize:vert
 #plan .row{flex-wrap:wrap}
 #saved{width:100%}
 #wizardTabs button[aria-pressed=true]{background:#34363a;color:#fff}
+
+#projects{width:min(640px,94vw);max-height:90dvh;overflow:auto}
+#projectList{display:grid;gap:8px;margin-top:14px}
+.project-row{display:grid;justify-items:start;gap:5px;width:100%;text-align:left;padding:12px 14px}
+.project-row strong{font-size:15px;overflow-wrap:anywhere}
+.project-row small{white-space:normal;margin-top:0}
+.chip,.badge{display:inline-block;width:max-content;padding:2px 9px;border-radius:999px;font-size:12px;border:1px solid #3a3e45;background:#2a2d32}
+.chip{color:var(--accent);border-color:#51673b;background:#273121}
+.badge{color:#ffd9cf;border-color:#794947;background:#3d2321}
+#projectsState:empty,#pjState:empty,#pjPromptState:empty,#pjChip:empty{display:none}
+#projectsState{margin-top:12px}
+#projectPage{width:min(780px,96vw);max-height:92dvh;overflow:auto}
+#pjTitle{font-size:19px;letter-spacing:-.4px;margin:10px 0 8px;overflow-wrap:anywhere}
+#pjChip{margin-bottom:2px}
+#pjBlocked{background:#3a1f1c;border:1px solid #794947;color:#ffd0c6;border-radius:10px;padding:10px 12px;margin:12px 0 0}
+#pjStages{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;list-style:none;padding:0;margin:16px 0 10px}
+#pjStages li{font-size:11px;line-height:1.3;text-align:center;padding:8px 4px;border-radius:8px;border:1px solid #2c2e33;background:#202226;color:var(--muted);overflow-wrap:anywhere}
+#pjStages li.done{color:#d8dbe0;background:#26292d}
+#pjStages li.current{background:var(--accent);border-color:var(--accent);color:#182009;font-weight:650}
+#pjNext{margin:0}
+.pj-block{margin-top:18px}
+.pj-block>h3{margin-bottom:4px}
+#pjFiles button{display:block;width:100%;text-align:left;margin-top:6px}
+#pjFiles small{display:block;margin-top:3px;font-size:11px}
+#pjFiles p{margin:10px 0 0}
+.scroll{max-height:240px;overflow:auto;padding-right:4px}
+.event{display:grid;grid-template-columns:44px auto minmax(0,1fr);gap:8px;padding:7px 0;border-bottom:1px solid #26282c;font-size:13px}
+.event time{color:var(--muted);font:12px ui-monospace,monospace;padding-top:1px}
+.event strong{font-size:12px;padding-top:1px}
+.event span{overflow-wrap:anywhere}
+.note{border:1px solid var(--line);background:#141518;border-radius:10px;padding:10px 12px;margin:0 0 8px}
+.note.closed{background:#17181b;color:var(--muted)}
+.note p{margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.note-head{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.note button{margin-top:4px}
+.note small{display:block;margin-top:6px}
+#pjForm textarea{height:96px}
+#pjForm label:not(.check){margin-top:10px}
+.check{display:flex;align-items:center;gap:8px;margin-top:8px;color:inherit;font-size:13px}
+.check input{width:auto;margin:0}
+#pjForm .row{margin-top:8px}
+#pjForm .row label{flex:1}
+#pjLang{width:max-content}
+#pjPromptBox{margin-top:10px}
+#pjPrompt{height:200px}
+#pjPromptBox .row{justify-content:space-between}
+#pjPromptState{margin-left:auto}
+@media(max-width:680px){#pjStages{grid-template-columns:repeat(4,minmax(0,1fr))}}

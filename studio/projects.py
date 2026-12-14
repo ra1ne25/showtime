@@ -14,6 +14,8 @@ import simulators
 SHOWTIME = Path(__file__).resolve().parents[1]
 BRIEF = "studio-brief.json"
 REQUIRED = {"title", "scenario", "device", "app", "layout", "duration"}
+OPTIONAL = {"app_path", "data_policy"}
+DATA_POLICIES = ("demo", "current", "ask")
 
 
 def _root() -> Path:
@@ -77,13 +79,15 @@ def _run(directory: Path, command: str, *args: str) -> None:
 
 
 def _brief(data: dict) -> dict:
-    if not isinstance(data, dict) or not REQUIRED <= data.keys() <= REQUIRED | {"app_path"}:
-        raise ValueError("Expected title, scenario, device, app, layout, duration and optional app_path")
+    if not isinstance(data, dict) or not REQUIRED <= data.keys() <= REQUIRED | OPTIONAL:
+        raise ValueError("Expected title, scenario, device, app, layout, duration and optional app_path, data_policy")
     for key in REQUIRED - {"duration"}:
         if not isinstance(data[key], str) or not data[key].strip():
             raise ValueError(f"Missing {key}")
     if data["layout"] not in ("full", "crop-top", "crop-bottom"):
         raise ValueError("Choose full, crop-top or crop-bottom")
+    if "data_policy" in data and data["data_policy"] not in DATA_POLICIES:
+        raise ValueError("data_policy must be demo, current or ask")
     if type(data["duration"]) is not int or not 5 <= data["duration"] <= 180:
         raise ValueError("Duration must be a whole number between 5 and 180 seconds")
     device = next((d for d in simulators.devices() if d["id"] == data["device"]), None)

@@ -10,6 +10,10 @@ Exposes showtime post-production to agents:
   export_png         export a full-resolution still with optional alpha
   audit_video        run showtime's render_quality.py delivery audit on any MP4
   preview_url        ensure the local preview gallery is running; return its URL
+  list_projects      projects with status, next step and open user notes
+  get_project        one call with the whole project state (start here)
+  project_log        write an event into the project's activity feed
+  resolve_feedback   mark a user note as handled
 
 Run: python mcp_server.py   (needs numpy + pillow, see studio/requirements.txt)
 """
@@ -91,6 +95,30 @@ TOOLS = [
 ]
 
 
+_RUN = {"type": "string", "description": "Project id: the folder name inside the runs directory (see list_projects)."}
+TOOLS += [
+    {"name": "list_projects",
+     "description": "List every project in the runs folder with its status, next step and number of open user notes.",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {"name": "get_project",
+     "description": "Everything about one project in a single call: brief (scenario, device, app, data policy), run.json status and next step, artifacts, videos, variants, recent activity and the user's open notes and decisions. Start here when you are handed a project.",
+     "inputSchema": {"type": "object", "properties": {"run": _RUN}, "required": ["run"], "additionalProperties": False}},
+    {"name": "project_log",
+     "description": "Write a short event into the project's activity feed that the person sees in the gallery (what you are doing, a question, a blocker, a result). It does not change run.json or approvals; use scripts/showtime_run.py note for status.",
+     "inputSchema": {"type": "object", "properties": {
+         "run": _RUN,
+         "message": {"type": "string", "description": "One or two sentences, up to 500 characters."},
+         "kind": {"type": "string", "enum": ["info", "progress", "question", "blocked", "done", "error"], "default": "info"}},
+         "required": ["run", "message"], "additionalProperties": False}},
+    {"name": "resolve_feedback",
+     "description": "Mark one of the user's notes as handled after you acted on it.",
+     "inputSchema": {"type": "object", "properties": {
+         "run": _RUN, "id": {"type": "string", "description": "Note id from get_project."},
+         "note": {"type": "string", "description": "What you did, up to 500 characters."}},
+         "required": ["run", "id"], "additionalProperties": False}},
+]
+
+
 _render = next(t for t in TOOLS if t["name"] == "render_variant")["inputSchema"]["properties"]
 TOOLS.append({
     "name": "export_png",
@@ -135,7 +163,7 @@ def validate(value, schema: dict, field: str = "arguments") -> None:
         raise ValueError(f"{field} must be one of {schema['enum']}")
 
 
-def add_preview(result: dict) -> dict:
+def add_preview(result: dict, project: str | None = None) -> dict:
     # A gallery startup failure should never hide an already completed render.
     try:
         from server import ensure_server
@@ -144,6 +172,8 @@ def add_preview(result: dict) -> dict:
         result.update(preview_url=None, preview_error=str(exc))
     else:
         result["preview_url"] = url
+        if project:
+            result["gallery_url"] = url + "?project=" + quote(project, safe="")
         if "file" in result:
             result["gallery_url"] = url + "?video=" + quote(result["file"], safe="")
             result["preview_media"] = url + "media?" + urlencode({"p": result["file"]})
@@ -168,6 +198,16 @@ def call_tool(name: str, args: dict) -> dict:
             if not path.is_absolute() or not path.is_dir():
                 raise ValueError(f"{key} must be an absolute path to an existing directory")
         return folders.set_folders(**args)
+
+    if name in ("list_projects", "get_project", "project_log", "resolve_feedback"):
+        import workspace
+        if name == "list_projects":
+            return {"projects": workspace.list_projects()}
+        if name == "get_project":
+            return add_preview(workspace.state(args["run"]), project=args["run"])
+        if name == "project_log":
+            return workspace.log(args["run"], "agent", args["message"], args.get("kind", "info"))
+        return workspace.resolve_feedback(args["run"], args["id"], "agent", args.get("note"))
 
     import studio_core as core
     if name == "list_works":
@@ -242,7 +282,7 @@ def handle(msg) -> None:
             "protocolVersion": version,
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": "showtime-studio", "version": VERSION},
-            "instructions": "Post-production for showtime runs: springy tap-zoom camera, synthesized UI sounds, delivery audit and a local preview gallery (preview_url). Use doctor to check prerequisites. Share gallery_url after rendering.",
+            "instructions": "Post-production for showtime runs: springy tap-zoom camera, synthesized UI sounds, delivery audit and a local preview gallery (preview_url). Use doctor to check prerequisites. Share gallery_url after rendering. When you are handed a project, call get_project first, work inside that project folder, report progress with project_log and close the user's notes with resolve_feedback. Studio never creates approvals.",
         }})
     elif method == "ping":
         send({"jsonrpc": "2.0", "id": mid, "result": {}})

@@ -9,7 +9,7 @@
 <header>
 <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="#c2f780" rx="9"/><path d="M9 9v14l10-7zM21 9v14" stroke="#171c11" fill="#171c11" stroke-width="2"/></svg>
 <strong>Showtime Studio</strong>
-<button id="newVideo">Новое видео</button><button class="push" id="agent">Задание для ИИ</button><button class="row" id="folders"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 7V5q0-2 2-2h5l3 3h8q2 0 2 2v10q0 2-2 2H4q-2 0-2-2ZM2 10h20"/></svg>Папки</button>
+<button id="newVideo">Новое видео</button><button id="openProjects">Проекты</button><button class="push" id="agent">Задание для ИИ</button><button class="row" id="folders"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 7V5q0-2 2-2h5l3 3h8q2 0 2 2v10q0 2-2 2H4q-2 0-2-2ZM2 10h20"/></svg>Папки</button>
 <button id="diagnose">Диагностика</button>
 </header>
 <main>
@@ -138,6 +138,7 @@
 <hr>
 <h3>2. Сценарий</h3>
 <label>Название проекта<input type="text" id="projectTitle" maxlength="80" required placeholder="Например, Итоги года"></label>
+<label>Данные в кадре<select id="dataPolicy"><option value="ask">Спросить меня</option><option value="demo">Демо-аккаунт без личных данных</option><option value="current">Текущий аккаунт как есть</option></select></label>
 <label>Что показать в видео<textarea id="scenario" required maxlength="2500" placeholder="С какого экрана начать? Куда нажать? Какой результат показать и на сколько секунд задержаться?"></textarea></label>
 <div class="row"><label>Кадрирование<select id="layout"><option value="full">Телефон целиком</option><option value="crop-top">Верх экрана</option><option value="crop-bottom">Низ экрана</option></select></label>
 <label>Лимит записи, с<input id="duration" type="number" min="5" max="180" value="30" required></label></div>
@@ -150,6 +151,7 @@
 <p id="deviceSummary"></p>
 <p id="story"></p>
 <small id="planPath"></small>
+<div class="row"><button id="openProject">Открыть проект</button></div>
 <h3>Передать агенту</h3>
 <p class="muted">Агент получит сценарий, приложение, симулятор и пути. Для автоматической постановки скопируйте задание и вставьте в чат с агентом.</p>
 <button id="sendBrief">Задание для ИИ</button>
@@ -160,6 +162,40 @@
 </div>
 </div>
 <p id="progress" role="status"></p>
+</dialog>
+<dialog id="projects" aria-labelledby="projectsTitle">
+<div class="row"><h2 id="projectsTitle">Проекты</h2><button class="push" id="closeProjects">Закрыть</button></div>
+<p class="muted">Проекты Studio в общей папке. Откройте проект, чтобы увидеть, что делает ИИ-агент, и оставить замечания.</p>
+<p id="projectsState" role="status"></p>
+<div id="projectList"></div>
+</dialog>
+<dialog id="projectPage" aria-labelledby="pjTitle">
+<div class="row"><small id="pjId"></small><button class="push" id="pjClose">Закрыть</button></div>
+<h2 id="pjTitle"></h2>
+<span id="pjChip" class="chip"></span>
+<p id="pjBlocked" class="banner" role="alert" hidden></p>
+<ol id="pjStages" aria-label="Стадии проекта"></ol>
+<p id="pjNext"></p>
+<div class="pj-block">
+<button id="pjContinue">Продолжить с ИИ</button>
+<div id="pjPromptBox" hidden>
+<div class="row"><div class="tabs" id="pjLang" role="group" aria-label="Язык промпта"><button data-lang="ru" aria-pressed="true">RU</button><button data-lang="en" aria-pressed="false">EN</button></div><span id="pjPromptState" class="muted" role="status"></span></div>
+<textarea id="pjPrompt" aria-label="Промпт для ИИ" spellcheck="false"></textarea>
+<div class="row"><button class="primary push" id="pjCopy">Скопировать</button></div>
+</div>
+</div>
+<div class="pj-block"><h3>Файлы</h3><div id="pjFiles"></div></div>
+<div class="pj-block"><h3>События</h3><div id="pjActivity" class="scroll" role="log" aria-label="События проекта"></div></div>
+<div class="pj-block"><h3>Замечания</h3><div id="pjFeedback" class="scroll"></div></div>
+<form id="pjForm" class="pj-block">
+<h3>Новое замечание</h3>
+<label for="pjText">Текст</label>
+<textarea id="pjText" maxlength="2000" required></textarea>
+<div class="row"><label>Тип<select id="pjKind"><option value="note">Замечание</option><option value="decision">Моё решение</option></select></label>
+<label class="check"><input type="checkbox" id="pjPin">Привязать к текущему кадру</label></div>
+<div class="row"><span id="pjState" role="status"></span><button class="primary push" id="pjSend" type="submit">Отправить</button></div>
+<p class="muted">Решение — ваши слова для ИИ. Studio само ничего не утверждает.</p>
+</form>
 </dialog>
 <div id="captureBar" hidden><div class="row"><strong id="elapsed"></strong><button class="push" id="stop">Остановить запись</button></div></div>
 

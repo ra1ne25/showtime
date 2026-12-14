@@ -133,10 +133,52 @@ def _load_json(path: Path, default=None):
         return default
 
 
+_SKIP_DIRS = {"previews", "render-work", "rehearsal", "event-edit", "user-data-backup"}
+
+
+def find_events_file(run_dir: Path) -> Path | None:
+    """The edited tap events behind the run's showtime.mp4.
+
+    The render report names the exact file it used; otherwise fall back to the run's own conventions
+    (artifacts.events, edit2/, edit/) and finally to any <take>/edit/events.json, as take-final/ in real runs.
+    """
+    root = run_dir.resolve()
+    report = _load_json(run_dir / "showtime.render.json", {}) or {}
+    run = _load_json(run_dir / "run.json", {}) or {}
+    named = []
+    source = report.get("events_source")
+    if isinstance(source, dict) and isinstance(source.get("path"), str):
+        named.append(Path(source["path"]))
+    if isinstance(run.get("artifacts", {}).get("events"), str):
+        named.append(run_dir / run["artifacts"]["events"])
+    named += [run_dir / "edit2/events.json", run_dir / "edit/events.json", run_dir / "events.json"]
+    named += sorted(p for p in run_dir.glob("*/edit/events.json") if p.parent.parent.name not in _SKIP_DIRS)
+    for path in named:
+        try:
+            resolved = path.resolve()
+        except OSError:
+            continue
+        if resolved.is_file() and resolved.is_relative_to(root):
+            return resolved
+    return None
+
+
+def find_stage_dir(run_dir: Path) -> Path | None:
+    """Folder with the stage layers (geometry.json, device-layer.png, screen-mask.png).
+
+    showtime renders with --work-dir render-work; older runs keep them in stage/.
+    """
+    for name in ("render-work", "stage"):
+        folder = run_dir / name
+        if all((folder / f).is_file() for f in ("geometry.json", "device-layer.png", "screen-mask.png")):
+            return folder
+    return None
+
+
 def run_events(run_dir: Path) -> list[dict]:
     """Tap events of the take in output timeline seconds and viewport points."""
-    for rel in ("edit2/events.json", "edit/events.json", "events.json"):
-        p = run_dir / rel
+    found = find_events_file(run_dir)
+    for p in ([found] if found else []):
         if p.is_file():
             j = _load_json(p, {}) or {}
             cs = j.get("coordinate_space") or {"width": 402, "height": 874}
@@ -156,47 +198,36 @@ def run_events(run_dir: Path) -> list[dict]:
 def edit_readiness(run_dir: Path) -> dict:
     """What the editor may offer for this run.
 
-    events: camera and click sound need tap events plus stage geometry.
-    stage: backgrounds and transparent PNG also need the rendered stage layers and the master's render report.
+    events: camera and click sound need tap events plus the screen geometry.
+    stage: backgrounds and transparent PNG also need the stage layers and the master's render report.
     """
-    r = _load_json(run_dir / "run.json", {}) or {}
-    art = r.get("artifacts", {})
-    candidates = [run_dir / art["events"]] if art.get("events") else []
-    candidates += [run_dir / "edit2/events.json", run_dir / "edit/events.json"]
-    ev = next(((_load_json(c) or {}) for c in candidates if c.is_file()), {})
-    geo = _load_json(run_dir / "stage/geometry.json") or {}
-    geometry = bool(geo.get("screen"))
+    ev_path = find_events_file(run_dir)
+    ev = (_load_json(ev_path, {}) or {}) if ev_path else {}
+    report = _load_json(run_dir / "showtime.render.json", {}) or {}
+    folder = find_stage_dir(run_dir)
+    geo = (_load_json(folder / "geometry.json", {}) or {}) if folder else (_load_json(run_dir / "stage/geometry.json", {}) or {})
+    geometry = bool(geo.get("screen") or (report.get("geometry") or {}).get("screen"))
     taps = any(e.get("type", "tap") == "tap" and "time" in e for e in ev.get("events", []) if isinstance(e, dict))
-    layers = all((run_dir / "stage" / name).is_file() for name in ("device-layer.png", "screen-mask.png"))
-    report = (run_dir / "showtime.render.json").is_file()
-    return {"events": taps and geometry, "stage": geometry and layers and report}
+    return {"events": taps and geometry, "stage": bool(folder) and (run_dir / "showtime.render.json").is_file()}
 
 
 def events_for_master(run_dir: Path, master: Path) -> dict:
     """Return coordinate_space, events, and stage geometry mapped to master timeline."""
-    r = _load_json(run_dir / "run.json", {}) or {}
-    art = r.get("artifacts", {})
-    # events file matching this master
-    candidates = []
-    for key in ("events",):
-        if art.get(key):
-            candidates.append(run_dir / art[key])
-    candidates += [run_dir / "edit2/events.json", run_dir / "edit/events.json"]
-    ev = None
-    for c in candidates:
-        if c.is_file():
-            ev = _load_json(c)
-            break
+    path = find_events_file(run_dir)
+    ev = _load_json(path) if path else None
     if not ev:
         raise FileNotFoundError(f"no edited events file in {run_dir}")
     cs = ev.get("coordinate_space") or {"width": 402, "height": 874}
     events = [{"id": e.get("id"), "time": float(e["time"]), "x": float(e["x"]), "y": float(e["y"]),
                "type": e.get("type", "tap")} for e in ev.get("events", [])
               if e.get("type", "tap") == "tap" and "time" in e]
-    geo = _load_json(run_dir / "stage/geometry.json") or {}
+    folder = find_stage_dir(run_dir)
+    geo = (_load_json(folder / "geometry.json") if folder else None) \
+        or (_load_json(run_dir / "showtime.render.json", {}) or {}).get("geometry") \
+        or _load_json(run_dir / "stage/geometry.json") or {}
     screen = geo.get("screen")
     if not screen:
-        raise FileNotFoundError(f"stage/geometry.json missing in {run_dir}")
+        raise FileNotFoundError(f"stage geometry missing in {run_dir}")
     sx, sy, sw, sh = screen
     for e in events:
         e["stage_x"] = sx + e["x"] / cs["width"] * sw
@@ -352,7 +383,9 @@ def prepare_stage(master: Path, background: str, *, preserve_alpha: bool = False
     """Precompose static hardware once. Only the masked screen changes per frame."""
     if master.name != "showtime.mp4":
         raise ValueError("Background replacement requires a stationary showtime.mp4 master")
-    stage = master.parent / "stage"
+    stage = find_stage_dir(master.parent)
+    if stage is None:
+        raise ValueError("Stage layers not found: expected geometry.json, device-layer.png and screen-mask.png in render-work/ or stage/")
     geometry = _load_json(stage / "geometry.json")
     report = _load_json(master.with_suffix(".render.json"), {}) or {}
     if not isinstance(geometry, dict) or not isinstance(report, dict):

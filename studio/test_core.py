@@ -48,6 +48,37 @@ class EditReadinessTests(unittest.TestCase):
             (run / "edit/events.json").write_text(json.dumps({"events": [{"type": "scroll", "time": 1}]}))
             self.assertFalse(core.edit_readiness(run)["events"])
 
+    def test_finds_files_where_the_showtime_pipeline_puts_them(self):
+        with tempfile.TemporaryDirectory() as td:
+            run = Path(td)
+            (run / "run.json").write_text(json.dumps({"artifacts": {}}))
+            geometry = {"screen": [0, 0, 100, 200]}
+            (run / "take-final/edit").mkdir(parents=True)
+            events = run / "take-final/edit/events.json"
+            events.write_text(json.dumps({"events": [{"type": "tap", "time": 1, "x": 1, "y": 1}]}))
+            (run / "render-work").mkdir()
+            (run / "render-work/geometry.json").write_text(json.dumps(geometry))
+            for name in ("render-work/device-layer.png", "render-work/screen-mask.png", "showtime.render.json"):
+                (run / name).write_bytes(b"x")
+            self.assertEqual(core.find_events_file(run), events.resolve())
+            self.assertEqual(core.find_stage_dir(run), run / "render-work")
+            self.assertEqual(core.edit_readiness(run), {"events": True, "stage": True})
+            self.assertEqual(core.events_for_master(run, run / "showtime.mp4")["screen"], geometry["screen"])
+            # Rehearsal and preview takes are not the run's events.
+            events.unlink()
+            (run / "previews/edit").mkdir(parents=True)
+            (run / "previews/edit/events.json").write_text(json.dumps({"events": [{"type": "tap", "time": 1}]}))
+            self.assertIsNone(core.find_events_file(run))
+
+    def test_render_report_cannot_point_outside_the_run(self):
+        with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as other:
+            run = Path(td)
+            (run / "run.json").write_text("{}")
+            stray = Path(other) / "events.json"
+            stray.write_text(json.dumps({"events": [{"type": "tap", "time": 1, "x": 1, "y": 1}]}))
+            (run / "showtime.render.json").write_text(json.dumps({"events_source": {"path": str(stray)}}))
+            self.assertIsNone(core.find_events_file(run))
+
     def test_list_runs_reports_readiness(self):
         with tempfile.TemporaryDirectory() as td:
             run = Path(td) / "r"

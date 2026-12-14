@@ -1,5 +1,7 @@
 # Showtime Studio
 
+**Showtime Studio** · [English guide](GUIDE.en.md) · [AI prompts](PROMPTS.en.md) · [Инструкция](GUIDE.ru.md) · [Промпты для ИИ](PROMPTS.md)
+
 Create a new edit of a finished [showtime](https://github.com/mishanaer/showtime) video
 from the local browser gallery or an MCP agent. The gallery interface is in Russian.
 The source run stays intact.
@@ -49,6 +51,11 @@ logs to `studio/server.log`. Use absolute paths for directory overrides.
 
 ## What it does
 
+- **Background** — use a solid color, vertical gradient or PNG/JPEG behind the stationary device.
+  Requires the original stage geometry, device layer and screen mask.
+- **Sound preview** — choose soft taps with subtle camera movement (`soft`), taps only (`minimal`)
+  or the original effects (`ui-click`). Adjust `volume` from 0 to 1 and click **Прослушать**.
+
 - **Springy tap-zoom camera** (`render_variant` with `zoom`): the phone sits full-frame, then snaps
   forward to a close-up exactly on the tap (`zoom` 1.42× by default, ease-out-cubic in ~0.54 s),
   holds through the UI response (~1.1 s) and eases back out (~0.6 s) to show the result. Focus modes:
@@ -87,8 +94,10 @@ Tools:
 | Tool | Purpose |
 | --- | --- |
 | `doctor` | Required packages, binaries, encoders, audit environment and directories with repair hints. |
+| `get_folders` | Read the current project and export directories. |
+| `set_folders` | Set `runs` or `exports` to existing absolute directories. Browser and MCP share `studio/.folders.json`, which overrides environment defaults. |
 | `list_works` | Runs (masters, raw takes) and rendered variants with duration, resolution, audio, audit status. |
-| `render_variant` | Render a variant: `run`, optional `master`, `name`, `zoom` (object/true/false), `sound` (bool), `audit` (bool). Returns path, SHA-256, audit summary and preview URL. |
+| `render_variant` | Render a variant: `run`, optional `master`, `name`, `zoom` (object/true/false), `sound` (bool), `preset`, `volume`, `background`, `audit` (bool). Returns path, SHA-256, audit summary and preview URL. |
 | `audit_video` | `render_quality.py` delivery audit for an arbitrary MP4 path. |
 | `preview_url` | Start the local gallery if needed and return its URL (`http://127.0.0.1:8765/`), optionally open it. |
 
@@ -96,7 +105,7 @@ Example call:
 
 ```json
 {"name": "render_variant", "arguments": {"run": "finflow-year-review-2026", "name": "taps-center-sound",
-  "zoom": {"zoom": 1.42, "focus": "first-centered"}, "sound": true}}
+  "zoom": {"zoom": 1.42, "focus": "first-centered"}, "sound": true, "preset": "soft", "volume": 0.85, "background": "#37345d:#d39596"}}
 ```
 
 ## Preview gallery

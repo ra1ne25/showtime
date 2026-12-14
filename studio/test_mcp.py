@@ -3,6 +3,7 @@ import io
 import json
 import sys
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -53,6 +54,8 @@ class ProtocolTest(unittest.TestCase):
         with patch.object(mcp, "call_tool") as execute:
             for args in [None, [], {}, {"run": " "}, {"run": "a", "sound": "false"},
                          {"run": "a", "unknown": True}, {"run": "a", "zoom": 0},
+                         {"run": "a", "preset": "bad"}, {"run": "a", "volume": True},
+                         {"run": "a", "volume": 1.01}, {"run": "a", "volume": -0.1},
                          *({"run": "a", "zoom": z} for z in [
                              {"zoom": True}, {"zoom": 5}, {"focus": "bad"}, {"hold": -1},
                              {"out": float("nan")}, {"typo": 1}])]:
@@ -74,6 +77,42 @@ class ProtocolTest(unittest.TestCase):
                 self.assertEqual(parse_qs(urlsplit(gallery).query), {"video": [path]})
                 self.assertEqual(parse_qs(urlsplit(url).query), {"p": [path]})
                 self.assertEqual(json.loads(result["content"][0]["text"]), result["structuredContent"])
+
+    def test_sound_options(self):
+        with patch("server.ensure_server", return_value="http://localhost/"), \
+                patch("studio_core.render_variant", return_value={"file": "ok.mp4"}) as render:
+            for options in [{}, {"preset": "minimal", "volume": 0}, {"preset": "ui-click", "volume": 0.7}]:
+                result = invoke("render_variant", {"run": "demo", "sound": True, **options})["result"]
+                self.assertFalse(result["isError"])
+                self.assertEqual(render.call_args.kwargs, {
+                    "sound": True, "preset": "soft", "volume": 1.0, "background": None, "audit": True, **options})
+
+    def test_background_options(self):
+        with patch("server.ensure_server", return_value="http://localhost/"), \
+                patch("studio_core.render_variant", return_value={"file": "ok.mp4"}) as render:
+            for value in ["#abc", "#ffffff:blue", "image.png", "/tmp/image.gif", False]:
+                response = invoke("render_variant", {"run": "demo", "background": value})
+                self.assertEqual(response["error"]["code"], -32602)
+            render.assert_not_called()
+            for value in ["#A0b1c2", "#102030:#ffffff", "/tmp/My image.PNG", "/tmp/a.JPEG", "/tmp/a.jpg"]:
+                response = invoke("render_variant", {"run": "demo", "background": value})
+                self.assertFalse(response["result"]["isError"])
+                self.assertEqual(render.call_args.kwargs["background"], value)
+
+    def test_folders_without_renderer(self):
+        folders = Mock()
+        root = str(Path(__file__).resolve().parent)
+        current = {"runs": root, "exports": root}
+        folders.get_folders.return_value = folders.set_folders.return_value = current
+        with patch.dict(sys.modules, {"folders": folders, "studio_core": None, "server": None}):
+            self.assertEqual(invoke("get_folders", {})["result"]["structuredContent"], current)
+            self.assertEqual(invoke("set_folders", {})["error"]["code"], -32602)
+            for bad in [".", str(Path(__file__).resolve()), str(Path(__file__).resolve() / "missing")]:
+                self.assertTrue(invoke("set_folders", {"runs": root, "exports": bad})["result"]["isError"])
+            folders.set_folders.assert_not_called()
+            for args in [{"runs": root}, {"exports": root}, current]:
+                self.assertEqual(invoke("set_folders", args)["result"]["structuredContent"], current)
+                folders.set_folders.assert_called_with(**args)
 
     def test_gallery_failure_preserves_export(self):
         with patch("server.ensure_server", side_effect=OSError("busy")), \

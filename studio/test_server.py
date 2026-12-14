@@ -34,7 +34,7 @@ class GalleryTests(unittest.TestCase):
         self.video = self.run / "showtime.mp4"
         self.video.write_bytes(b"0123456789")
         self.payload = {"run": "demo", "zoom": {"zoom": 1.42, "focus": "target"}, "sound": True}
-        roots = patch.multiple(server.core, RUNS_ROOT=self.run.parent, EXPORTS=self.base / "exports")
+        roots = patch.multiple(server.core, runs_root=lambda: self.run.parent, exports_root=lambda: self.base / "exports")
         roots.start()
         self.addCleanup(roots.stop)
 
@@ -57,6 +57,15 @@ class GalleryTests(unittest.TestCase):
         self.assertEqual(json.loads(self.request("/api/works")[1]), {"runs": [], "exports": []})
         with patch("doctor.check", return_value={"checks": []}):
             self.assertEqual(json.loads(self.request("/api/doctor")[1]), {"checks": []})
+
+    def test_sound_and_folders(self):
+        with patch.object(server.folders, "CONFIG", self.base / "settings.json"):
+            response = self.request("/api/folders", "POST", json.dumps({"runs": str(self.run)}),
+                                    Origin=self.origin, **{"Content-Type": "application/json"})
+            self.assertEqual(response[0], 200)
+            self.assertEqual(json.loads(self.request("/api/folders")[1])["runs"], str(self.run))
+        self.assertEqual(self.request("/api/sound?preset=minimal&volume=0.5")[1][:4], b"RIFF")
+        self.assertEqual(self.request("/api/sound?volume=8")[0], 400)
 
     def test_health_and_port_conflict(self):
         self.assertEqual(server.ensure_server(self.port), self.origin + "/")

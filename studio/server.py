@@ -20,19 +20,25 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import studio_core as core
+import folders
 
 PORT = int(os.environ.get("SHOWTIME_STUDIO_PORT", "8765"))
 PAGE = Path(__file__).with_name("gallery.html")
-HEALTH = {"ok": True, "studio": str(core.STUDIO), "api": 2}
+HEALTH = {"ok": True, "studio": str(core.STUDIO), "api": 3}
 RENDER_LOCK = threading.Lock()
 
 
 def render_request(data):
-    if not isinstance(data, dict) or set(data) != {"run", "zoom", "sound"}:
+    if not isinstance(data, dict) or set(data) - {"preset", "volume", "background"} != {"run", "zoom", "sound"}:
         raise ValueError("Expected run, zoom and sound")
     run_id, zoom, sound = data["run"], data["zoom"], data["sound"]
     if not isinstance(run_id, str) or not run_id or not isinstance(sound, bool):
         raise ValueError("Expected a run ID and a boolean sound flag")
+    preset, volume = data.get("preset", "soft"), data.get("volume", 1.0)
+    core.validate_sound(preset, volume)
+    background = data.get("background")
+    if background is not None and not isinstance(background, str):
+        raise ValueError("Expected a color, gradient or image path")
     if zoom is not None:
         if not isinstance(zoom, dict) or set(zoom) - {"zoom", "focus"}:
             raise ValueError("Expected a zoom object with zoom and focus, or null")
@@ -41,10 +47,11 @@ def render_request(data):
     if not run or not any(v["id"] == "showtime.mp4" for v in run["videos"]):
         raise ValueError("Run with a showtime.mp4 master not found")
     directory = Path(run["dir"]).resolve()
-    if directory.parent != core.RUNS_ROOT.resolve() or directory.name != run_id:
+    if core.runs_root() not in (directory, directory.parent) or directory.name != run_id:
         raise ValueError("Invalid run directory")
     name = time.strftime("studio-%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:12]
-    return core.render_variant(str(directory), name=name, zoom=zoom, sound=sound)
+    return core.render_variant(str(directory), name=name, zoom=zoom, sound=sound,
+                               preset=preset, volume=volume, background=background)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -82,7 +89,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._local():
             return self._json(403, {"error": "Use the local Studio origin"})
-        if self.path != "/api/render":
+        if self.path not in ("/api/render", "/api/folders", "/api/choose"):
             return self._json(404, {"error": "Unknown endpoint"})
         if self.headers.get_content_type() != "application/json":
             return self._json(415, {"error": "Expected application/json"})
@@ -93,9 +100,20 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(size))
         except (ValueError, RecursionError):
             return self._json(400, {"error": "Invalid JSON"})
+        if self.path == "/api/choose":
+            if sys.platform != "darwin":
+                return self._json(400, {"error": "Введите полный путь вручную"})
+            command = "choose file of type {\"public.png\", \"public.jpeg\"}" if data == {"image": True} else "choose folder"
+            result = subprocess.run(["osascript", "-e", f"POSIX path of ({command})"],
+                                    capture_output=True, text=True)
+            return self._json(200, {"path": result.stdout.strip() if not result.returncode else None})
         if not RENDER_LOCK.acquire(blocking=False):
             return self._json(409, {"error": "Render already in progress"})
         try:
+            if self.path == "/api/folders":
+                if not isinstance(data, dict) or set(data) - {"runs", "exports"}:
+                    raise ValueError("Expected runs or exports")
+                return self._json(200, folders.set_folders(**data))
             recipe = render_request(data)
         except ValueError as exc:
             return self._json(400, {"error": str(exc)})
@@ -115,6 +133,18 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         if path in ("/", "/index.html"):
             self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+        elif path == "/api/folders":
+            self._json(200, {**folders.get_folders(), "picker": sys.platform == "darwin"})
+        elif path == "/api/sound":
+            args = urllib.parse.parse_qs(parsed.query)
+            try:
+                preset = args.get("preset", ["soft"])[0]
+                volume = float(args.get("volume", ["1"])[0])
+                zoom = {"hold": 0.4} if args.get("zoom") != ["0"] else None
+                wav = core.synth_soundtrack(1.8, [{"time": 0.6}], zoom, preset, volume)
+                self._send(200, wav, "audio/wav")
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)})
         elif path == "/api/works":
             self._json(200, {"runs": core.list_runs(), "exports": core.list_exports()})
         elif path == "/api/health":
@@ -126,7 +156,7 @@ class Handler(BaseHTTPRequestHandler):
             value = urllib.parse.parse_qs(parsed.query).get("p", [""])[0]
             try:
                 file_path = Path(value).resolve(strict=True)
-                roots = (core.RUNS_ROOT, core.EXPORTS)
+                roots = (core.runs_root(), core.exports_root())
                 if not any(file_path.is_relative_to(root.resolve()) for root in roots):
                     return self._send(404, b"not found")
                 if file_path.suffix.lower() not in (".mp4", ".png", ".jpg", ".jpeg", ".gif") or not file_path.is_file():

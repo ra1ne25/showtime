@@ -1,5 +1,6 @@
 """Studio preflight. Keep this module usable with only the standard library."""
 import argparse
+import folders
 import importlib
 import json
 import os
@@ -69,12 +70,14 @@ def check():
     test("Showtime audit", lambda: command(str(ROOT.parent / ".venv/bin/python"),
          str(ROOT.parent / "scripts/render_quality.py"), "--help").splitlines()[0],
          "Set up the upstream environment following docs/install.md.")
-    for key, default in (("SHOWTIME_STUDIO_EXPORTS", "exports"), ("SHOWTIME_STUDIO_BIN", "bin")):
-        test(key, lambda: writable(Path(os.environ.get(key, ROOT / default)).resolve()),
-             f"Set {key} to a writable directory.")
-    runs = Path(os.environ.get("SHOWTIME_RUNS", Path.home() / "showtime-runs"))
-    test("Runs", lambda: str(runs) if any(runs.glob("*/run.json")) else None,
-         "Create a showtime run or set SHOWTIME_RUNS to its parent directory.", optional=True)
+    paths = folders.get_folders()
+    test("SHOWTIME_STUDIO_EXPORTS", lambda: writable(Path(paths["exports"])),
+         "Choose a writable export directory in Studio.")
+    test("SHOWTIME_STUDIO_BIN", lambda: writable(Path(os.environ.get("SHOWTIME_STUDIO_BIN", ROOT / "bin"))),
+         "Set SHOWTIME_STUDIO_BIN to a writable directory.")
+    runs = Path(paths["runs"])
+    test("Runs", lambda: str(runs) if (runs / "run.json").is_file() or any(runs.glob("*/run.json")) else None,
+         "Choose a showtime run or its parent in Studio.", optional=True)
     return {"ok": all(c["status"] != "error" for c in checks), "checks": checks}
 
 

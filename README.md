@@ -1,5 +1,9 @@
 # showtime
 
+**Showtime Studio** · [English guide](studio/GUIDE.en.md) · [AI prompts](studio/PROMPTS.en.md) · [Инструкция](studio/GUIDE.ru.md) · [Промпты для ИИ](studio/PROMPTS.md)
+
+After [showtime setup](docs/install.md), run `./studio/setup.sh` followed by `./studio/start.sh` to edit a recorded demo locally.
+
 Create app demo videos with your AI agent
 
 [![Example: Telegram attachment menu](assets/examples/attach-menu-duck.gif)](assets/examples/attach-menu-duck.mp4)

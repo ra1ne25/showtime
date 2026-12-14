@@ -3,6 +3,8 @@
 
 Exposes showtime post-production to agents:
   doctor             check Studio prerequisites without loading the renderer
+  get_folders        show the current run and export directories
+  set_folders        choose existing directories for runs and exports
   list_works         runs, masters and rendered variants with metadata
   render_variant     springy tap-zoom camera and/or synthesized UI sound on a run's master
   audit_video        run showtime's render_quality.py delivery audit on any MP4
@@ -13,6 +15,7 @@ Run: python mcp_server.py   (needs numpy + pillow, see studio/requirements.txt)
 from __future__ import annotations
 
 import json
+import re
 import sys
 import traceback
 from pathlib import Path
@@ -30,6 +33,19 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
+        "name": "get_folders",
+        "description": "Return Studio's configured run and export directories.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "set_folders",
+        "description": "Change Studio's run directory, export directory, or both. Supply absolute paths to existing directories.",
+        "inputSchema": {"type": "object", "properties": {
+            "runs": {"type": "string", "description": "Directory containing showtime runs."},
+            "exports": {"type": "string", "description": "Destination directory for rendered variants."}},
+            "minProperties": 1, "additionalProperties": False},
+    },
+    {
         "name": "list_works",
         "description": "List showtime runs (masters, raw takes) and studio-rendered variants with duration, resolution, audio and audit status.",
         "inputSchema": {"type": "object", "properties": {
@@ -41,12 +57,19 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {
             "run": {"type": "string", "description": "Run id or path, e.g. 'finflow-year-review-2026'."},
             "master": {"type": "string", "description": "Master video relative to the run dir (default showtime.mp4)."},
-            "name": {"type": "string", "description": "Variant name (file stem in studio/exports/<run>/)."},
+            "name": {"type": "string", "description": "Variant name (file stem in the configured export folder for this run)."},
             "zoom": {"type": ["object", "boolean", "null"], "description": "false/null = no camera move; true = defaults; object: {zoom:1.42, focus:'first-centered'|'centered'|'target', in_lead:0.54, hold:1.1, out:0.6}.", "properties": {
                 "zoom": {"type": "number", "minimum": 1, "maximum": 4}, "focus": {"type": "string", "enum": ["first-centered", "centered", "target"]},
                 "in_lead": {"type": "number", "minimum": 0, "maximum": 60}, "hold": {"type": "number", "minimum": 0, "maximum": 60}, "out": {"type": "number", "minimum": 0, "maximum": 60}},
                 "additionalProperties": False},
+            "background": {"type": "string",
+                           "pattern": r"^(#[0-9A-Fa-f]{6}(:#[0-9A-Fa-f]{6})?|/.+\.([Pp][Nn][Gg]|[Jj][Pp][Ee]?[Gg]))$",
+                           "description": "For a static showtime master with stage files, use #RRGGBB, a vertical #RRGGBB:#RRGGBB gradient or an absolute PNG/JPEG path."},
             "sound": {"type": "boolean", "description": "Add synthesized tap clicks and zoom whooshes (AAC stereo).", "default": False},
+            "preset": {"type": "string", "enum": ["soft", "minimal", "ui-click"], "default": "soft",
+                       "description": "Sound design preset when sound is enabled."},
+            "volume": {"type": "number", "minimum": 0, "maximum": 1, "default": 1.0,
+                       "description": "Volume of synthesized effects, from silent (0) to full (1)."},
             "audit": {"type": "boolean", "description": "Run showtime render_quality.py on the result (default true).", "default": True}},
             "required": ["run"], "additionalProperties": False},
     },
@@ -75,6 +98,8 @@ def validate(value, schema: dict, field: str = "arguments") -> None:
     if kind not in types:
         raise ValueError(f"{field}: expected {' or '.join(types)}")
     if kind == "object":
+        if len(value) < schema.get("minProperties", 0):
+            raise ValueError(f"{field}: specify at least one of {', '.join(schema['properties'])}")
         for key in schema.get("required", []):
             if key not in value:
                 raise ValueError(f"{field}.{key} is required")
@@ -88,6 +113,8 @@ def validate(value, schema: dict, field: str = "arguments") -> None:
         low, high = schema["minimum"], schema["maximum"]
         if not low <= value <= high:
             raise ValueError(f"{field} must be between {low} and {high}")
+    if "pattern" in schema and not re.fullmatch(schema["pattern"], value):
+        raise ValueError(f"{field}: {schema['description']}")
     if "enum" in schema and value not in schema["enum"]:
         raise ValueError(f"{field} must be one of {schema['enum']}")
 
@@ -112,6 +139,16 @@ def call_tool(name: str, args: dict) -> dict:
         import doctor
         return doctor.check()
 
+    if name in ("get_folders", "set_folders"):
+        import folders
+        if name == "get_folders":
+            return folders.get_folders()
+        for key, value in args.items():
+            path = Path(value)
+            if not path.is_absolute() or not path.is_dir():
+                raise ValueError(f"{key} must be an absolute path to an existing directory")
+        return folders.set_folders(**args)
+
     import studio_core as core
     if name == "list_works":
         runs = core.list_runs()
@@ -127,7 +164,8 @@ def call_tool(name: str, args: dict) -> dict:
             zoom = None
         return add_preview(core.render_variant(
             args["run"], args.get("master"), args.get("name"), zoom,
-            args.get("sound", False), audit=args.get("audit", True)))
+            sound=args.get("sound", False), preset=args.get("preset", "soft"),
+            volume=args.get("volume", 1.0), background=args.get("background"), audit=args.get("audit", True)))
     if name == "audit_video":
         p = Path(args["path"]).expanduser().resolve()
         if not p.is_file():

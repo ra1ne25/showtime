@@ -1,11 +1,124 @@
 import io
+import json
 import tempfile
 import unittest
 import wave
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
+from PIL import Image
+
 import studio_core as core
+
+
+class LibraryTests(unittest.TestCase):
+    def test_discover_master_in_run(self):
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root) / "demo"
+            run.mkdir()
+            (run / "run.json").write_text("{}")
+            (run / "showtime.mp4").touch()
+            (run / ".hidden.mp4").touch()
+            info = dict(duration=1, frames=60, audio=None, width=1920, height=1920)
+            with patch.object(core, "runs_root", return_value=Path(root)), patch.object(
+                core, "_video_metadata", return_value=(info, "digest")
+            ):
+                runs = core.list_runs()
+            self.assertEqual([v["id"] for v in runs[0]["videos"]], ["showtime.mp4"])
+
+
+class BackgroundTests(unittest.TestCase):
+    def setUp(self):
+        size = patch.multiple(core, W=12, H=12)
+        size.start()
+        self.addCleanup(size.stop)
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.stage = self.root / "stage"
+        self.stage.mkdir()
+        self.master = self.root / "showtime.mp4"
+
+    def test_colors_and_centered_cover(self):
+        self.assertEqual(core.background_image("#102030").getpixel((5, 4)), (16, 32, 48))
+        gradient = core.background_image("#ff0000:#0000ff")
+        self.assertEqual(gradient.getpixel((11, 0)), (255, 0, 0))
+        self.assertEqual(gradient.getpixel((0, 11)), (0, 0, 255))
+        self.assertEqual(gradient.getpixel((0, 5)), gradient.getpixel((11, 5)))
+        image = Image.new("RGB", (24, 12), "black")
+        image.paste("white", (6, 0, 18, 12))
+        for suffix in ("png", "jpg"):
+            path = self.root / ("wide." + suffix)
+            image.save(path, quality=100)
+            fitted = core.background_image(str(path))
+            self.assertEqual(fitted.size, (12, 12))
+            self.assertGreater(np.asarray(fitted).min(), 250)
+        for invalid in ("#123", "#00FFgg", "relative.png", "#111111:#222"):
+            with self.assertRaises(ValueError):
+                core.background_image(invalid)
+
+    def test_device_mask_and_geometry(self):
+        geometry = {"device": [2, 1, 8, 10], "screen": [3, 2, 6, 8]}
+        (self.stage / "geometry.json").write_text(json.dumps(geometry))
+        layer = Image.new("RGBA", (12, 12))
+        layer.paste("silver", (2, 1, 10, 11))
+        layer.save(self.stage / "device-layer.png")
+        mask = Image.new("L", (6, 8), 255)
+        mask.putpixel((0, 0), 0)
+        mask.save(self.stage / "screen-mask.png")
+        canvas, box, alpha = core.prepare_stage(self.master, "#ff0000")
+        canvas.paste(Image.new("RGB", (6, 8), "blue"), box, alpha)
+        self.assertEqual(canvas.getpixel((0, 0)), (255, 0, 0))
+        self.assertEqual(canvas.getpixel((3, 2)), (192, 192, 192))
+        self.assertEqual(canvas.getpixel((4, 3)), (0, 0, 255))
+        with self.assertRaises(ValueError):
+            core.prepare_stage(self.root / "raw.mp4", "#ffffff")
+        mask.resize((7, 8)).save(self.stage / "screen-mask.png")
+        with self.assertRaisesRegex(ValueError, "Screen mask"):
+            core.prepare_stage(self.master, "#ffffff")
+        geometry["screen"] = [0, 0, 6, 8]
+        (self.stage / "geometry.json").write_text(json.dumps(geometry))
+        with self.assertRaisesRegex(ValueError, "inside the device"):
+            core.prepare_stage(self.master, "#ffffff")
+
+
+class SoundTests(unittest.TestCase):
+    @staticmethod
+    def samples(**kwargs):
+        audio = core.synth_soundtrack(3, [{"time": 1}], {}, **kwargs)
+        with wave.open(io.BytesIO(audio)) as track:
+            data = track.readframes(track.getnframes())
+        return np.frombuffer(data, "<i2").astype(float).reshape(-1, 2) / 32768
+
+    def test_default_click_and_quiet_camera(self):
+        soft = self.samples()
+        minimal = self.samples(preset="minimal")
+        tap = core.SR
+        np.testing.assert_array_equal(soft, self.samples(preset="soft"))
+        np.testing.assert_array_equal(soft[tap:2 * tap], minimal[tap:2 * tap])
+        self.assertFalse(minimal[:tap].any())
+        self.assertFalse(minimal[tap + round(0.042 * core.SR):].any())
+        self.assertAlmostEqual(np.max(np.abs(minimal)), 0.34, places=3)
+        for transition in (soft[:tap], soft[2 * tap:]):
+            self.assertGreater(np.max(np.abs(transition)), 0.02)
+            self.assertLess(np.max(np.abs(transition)), 0.06)
+
+    def test_linear_gain_after_peak_control(self):
+        for preset in core.SOUND_PRESETS:
+            with self.subTest(preset=preset):
+                full = self.samples(preset=preset)
+                self.assertLess(np.max(np.abs(full)), 0.64)
+                self.assertFalse(self.samples(preset=preset, volume=0).any())
+                half = self.samples(preset=preset, volume=0.5)
+                np.testing.assert_allclose(half, full / 2, atol=1 / 32768)
+
+    def test_invalid_audio_parameters(self):
+        for value in (-0.1, 1.1, float("nan"), True, "0.5"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                core.synth_soundtrack(1, [], None, volume=value)
+        with self.assertRaises(ValueError):
+            core.synth_soundtrack(1, [], None, preset="unknown")
 
 
 class CameraTests(unittest.TestCase):
@@ -43,7 +156,7 @@ class CameraTests(unittest.TestCase):
             target = exports / "run" / "draft.mp4"
             target.parent.mkdir(parents=True)
             target.write_bytes(b"old")
-            with patch.object(core, "EXPORTS", exports), \
+            with patch.object(core, "exports_root", return_value=exports), \
                     patch.object(core, "probe_video", return_value={"duration": 1}), \
                     patch.object(core, "audit_video", side_effect=RuntimeError("audit failed")):
                 with self.assertRaises(RuntimeError):

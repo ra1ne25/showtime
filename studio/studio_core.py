@@ -16,6 +16,7 @@ import shlex
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -25,12 +26,11 @@ import uuid
 import wave
 from pathlib import Path
 
+import folders
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageColor, ImageOps
 
 STUDIO = Path(__file__).resolve().parent
-RUNS_ROOT = Path(os.environ.get("SHOWTIME_RUNS", Path.home() / "showtime-runs"))
-EXPORTS = Path(os.environ.get("SHOWTIME_STUDIO_EXPORTS", STUDIO / "exports"))
 SHIM_DIR = Path(os.environ.get("SHOWTIME_STUDIO_BIN", STUDIO / "bin"))
 SHOWTIME = STUDIO.parent if (STUDIO.parent / "scripts/render_quality.py").is_file() else Path.home() / "showtime"
 FPS = 60
@@ -91,14 +91,25 @@ def _video_metadata(path: Path, size: int, mtime_ns: int, inode: int):
 
 
 # --------------------------------------------------------------------------- runs
+def runs_root() -> Path:
+    return Path(folders.get_folders()["runs"])
+
+
+def exports_root() -> Path:
+    return Path(folders.get_folders()["exports"])
+
+
 def find_run(run: str | Path) -> Path:
     p = Path(run).expanduser()
     if p.is_dir() and (p / "run.json").exists():
         return p.resolve()
-    cand = RUNS_ROOT / str(run)
+    root = runs_root()
+    if (root / "run.json").is_file() and root.name == str(run):
+        return root
+    cand = root / str(run)
     if cand.is_dir() and (cand / "run.json").exists():
         return cand.resolve()
-    matches = [d for d in RUNS_ROOT.glob("*") if d.is_dir() and str(run).lower() in d.name.lower()]
+    matches = [d for d in root.glob("*") if d.is_dir() and str(run).lower() in d.name.lower()]
     if len(matches) == 1:
         return matches[0].resolve()
     raise FileNotFoundError(f"showtime run not found: {run}")
@@ -166,9 +177,10 @@ def events_for_master(run_dir: Path, master: Path) -> dict:
 
 def list_runs() -> list[dict]:
     out = []
-    if not RUNS_ROOT.is_dir():
+    root = runs_root()
+    if not root.is_dir():
         return out
-    for d in sorted(RUNS_ROOT.iterdir()):
+    for d in ([root] if (root / "run.json").is_file() else sorted(root.iterdir())):
         if not (d / "run.json").is_file():
             continue
         r = _load_json(d / "run.json", {}) or {}
@@ -176,7 +188,7 @@ def list_runs() -> list[dict]:
         story = (sc.get("content") or {}).get("story") or {}
         vids = []
         for p in sorted(d.rglob("*.mp4")):
-            if p.name.startswith(".") or name.endswith(".audit") or "render-work" in p.parts or "event-edit" in p.parts or "stage" in p.parts or "rehearsal" in p.parts:
+            if p.name.startswith(".") or "render-work" in p.parts or "event-edit" in p.parts or "stage" in p.parts or "rehearsal" in p.parts:
                 continue
             try:
                 stat = p.stat()
@@ -265,11 +277,76 @@ def zoom_state(segs, t):
     return 1.0, 960.0, 960.0
 
 
-def render_zoom_frames(master: Path, out: Path, events: list[dict], params: dict) -> None:
+def background_image(spec: str) -> Image.Image:
+    """Prepare a delivery-size RGB canvas, with centered cover for image files."""
+    if not isinstance(spec, str) or not spec:
+        raise ValueError("Expected a color, gradient or absolute image path")
+    if re.fullmatch(r"#[0-9a-fA-F]{6}(:#[0-9a-fA-F]{6})?", spec):
+        colors = [ImageColor.getrgb(c) for c in spec.split(":")]
+        if len(colors) == 1:
+            return Image.new("RGB", (W, H), colors[0])
+        rows = np.linspace(colors[0], colors[1], H).round().astype(np.uint8)
+        return Image.fromarray(rows[:, None, :]).resize((W, H), Image.Resampling.NEAREST)
+    path = Path(spec)
+    if not path.is_absolute() or not path.is_file():
+        raise ValueError("Expected #RRGGBB, #RRGGBB:#RRGGBB or an absolute PNG/JPEG path")
+    with Image.open(path, formats=("PNG", "JPEG")) as source:
+        oriented = ImageOps.exif_transpose(source)
+        fitted = ImageOps.fit(oriented.convert("RGBA"), (W, H), method=Image.Resampling.LANCZOS)
+        base = Image.new("RGB", (W, H), "black")
+        base.paste(fitted, mask=fitted.getchannel("A"))
+        return base
+
+
+def prepare_stage(master: Path, background: str):
+    """Precompose static hardware once. Only the masked screen changes per frame."""
+    if master.name != "showtime.mp4":
+        raise ValueError("Background replacement requires a stationary showtime.mp4 master")
+    stage = master.parent / "stage"
+    geometry = _load_json(stage / "geometry.json")
+    report = _load_json(master.with_suffix(".render.json"), {}) or {}
+    if not isinstance(geometry, dict) or not isinstance(report, dict):
+        raise ValueError("Missing or invalid stage geometry")
+    if "geometry" in report and report["geometry"] != geometry:
+        raise ValueError("Stage geometry differs from the master render report")
+
+    def bounds(key):
+        rect = geometry.get(key)
+        if not isinstance(rect, list) or len(rect) != 4 or any(type(v) is not int for v in rect):
+            raise ValueError(f"Invalid {key} rectangle in stage geometry")
+        x, y, width, height = rect
+        if not (0 <= x < x + width <= W and 0 <= y < y + height <= H):
+            raise ValueError(f"Invalid {key} bounds in stage geometry")
+        return x, y, x + width, y + height
+
+    left, top, right, bottom = bounds("device")
+    screen = bounds("screen")
+    x, y, x2, y2 = screen
+    if not (left <= x < x2 <= right and top <= y < y2 <= bottom):
+        raise ValueError("Screen must fit inside the device")
+    canvas = background_image(background)
+    with Image.open(stage / "device-layer.png", formats=("PNG",)) as layer:
+        if layer.size != (W, H) or layer.mode != "RGBA":
+            raise ValueError("Device layer must match the canvas and contain alpha")
+        alpha = layer.getchannel("A")
+        box = alpha.getbbox()
+        if not box or not (left <= box[0] and top <= box[1] and box[2] <= right and box[3] <= bottom):
+            raise ValueError("Device layer does not match stage geometry")
+        canvas.paste(layer, mask=alpha)
+    with Image.open(stage / "screen-mask.png", formats=("PNG",)) as source:
+        if source.size != (x2 - x, y2 - y) or source.mode != "L" or not source.getbbox():
+            raise ValueError("Screen mask does not match stage geometry")
+        mask = source.copy()
+    return canvas, screen, mask
+
+
+def render_zoom_frames(master: Path, out: Path, events: list[dict], params: dict | None,
+                       background: str | None = None) -> None:
     info = probe_video(master)
     if (info["width"], info["height"]) != (W, H) or Fraction(info["fps"]) != FPS:
-        raise ValueError(f"zoom requires a {W}x{H} master at {FPS} fps")
-    segs = build_zoom_segments(events, info["duration"], params)
+        raise ValueError(f"Camera and background effects require a {W}x{H} master at {FPS} fps")
+    segs = build_zoom_segments(events, info["duration"], params) if params else []
+    stage = prepare_stage(master, background) if background is not None else None
     ffmpeg = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-xerror"]
     decode = ffmpeg + ["-i", str(master), "-map", "0:v:0", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     encode = ffmpeg + ["-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
@@ -283,11 +360,18 @@ def render_zoom_frames(master: Path, out: Path, events: list[dict], params: dict
             if len(buf) != nbytes:
                 raise RuntimeError("incomplete decoded frame")
             z, cx, cy = zoom_state(segs, frames / FPS)
-            if z > 1.000001:
-                half = W / (2 * z)
-                box = (cx - half, cy - half, cx + half, cy + half)
+            if stage or z > 1.000001:
                 image = Image.frombytes("RGB", (W, H), buf)
-                buf = image.resize((W, H), Image.Resampling.LANCZOS, box=box).tobytes()
+                if stage:
+                    canvas, screen, mask = stage
+                    image_screen = image.crop(screen)
+                    image = canvas.copy()
+                    image.paste(image_screen, screen, mask)
+                if z > 1.000001:
+                    half = W / (2 * z)
+                    box = (cx - half, cy - half, cx + half, cy + half)
+                    image = image.resize((W, H), Image.Resampling.LANCZOS, box=box)
+                buf = image.tobytes()
             enc.stdin.write(buf)
             frames += 1
     if dec.returncode or enc.returncode or not frames or info["frames"] not in (0, frames):
@@ -295,8 +379,33 @@ def render_zoom_frames(master: Path, out: Path, events: list[dict], params: dict
 
 
 # --------------------------------------------------------------------------- sound design
+SOUND_PRESETS = ("soft", "minimal", "ui-click")
+
+
+def validate_sound(preset: str, volume: float) -> None:
+    if preset not in SOUND_PRESETS:
+        raise ValueError(f"preset must be one of {', '.join(SOUND_PRESETS)}")
+    if type(volume) not in (int, float) or not 0 <= volume <= 1:
+        raise ValueError("volume must be between 0 and 1")
+
+
+def _soft_click() -> np.ndarray:
+    """A short falling resonance with two damped overtones and no noise burst."""
+    t = np.arange(round(0.042 * SR)) / SR
+    # The body settles from 460 to 235 Hz. Integrate pitch for continuous phase.
+    phase = 2 * np.pi * (235 * t + 225 * 0.006 * (1 - np.exp(-t / 0.006)))
+    body = np.sin(phase) * np.exp(-t / 0.009)
+    texture = (0.38 * np.sin(2 * np.pi * 930 * t) + 0.15 * np.sin(2 * np.pi * 1430 * t))
+    signal = body + texture * np.exp(-t / 0.004)
+    signal *= np.sin(0.5 * np.pi * np.minimum(1, t / 0.0012)) ** 2
+    signal *= np.minimum(1, (t[-1] - t) / 0.006)
+    return signal / np.max(np.abs(signal))
+
+
 def synth_soundtrack(duration: float, events: list[dict], zoom_params: dict | None,
-                     preset: str = "ui-click") -> bytes:
+                     preset: str = "soft", volume: float = 1.0) -> bytes:
+    """Synthesize stereo PCM. Volume is linear gain applied after peak control."""
+    validate_sound(preset, volume)
     rng = np.random.default_rng(7)
     n = int(round(duration * SR))
     mix = np.zeros((n, 2), dtype=np.float64)
@@ -314,7 +423,7 @@ def synth_soundtrack(duration: float, events: list[dict], zoom_params: dict | No
         mix[start:end, 0] += sig[:end - start] * gain * left * math.sqrt(2)
         mix[start:end, 1] += sig[:end - start] * gain * right * math.sqrt(2)
 
-    def click(duration=0.055):
+    def legacy_click(duration=0.055):
         t = np.arange(int(duration * SR)) / SR
         env = np.exp(-t / 0.008)
         noise = rng.standard_normal(len(t)) * np.exp(-t / 0.0025)
@@ -326,7 +435,7 @@ def synth_soundtrack(duration: float, events: list[dict], zoom_params: dict | No
         sig *= np.minimum(1.0, np.arange(len(sig)) / (0.0008 * SR))
         return sig
 
-    def whoosh(duration, f_start, f_end, peak=0.6, amp=1.0):
+    def whoosh(duration, f_start, f_end, peak):
         m = int(duration * SR)
         t = np.arange(m) / SR
         u = t / duration
@@ -344,25 +453,42 @@ def synth_soundtrack(duration: float, events: list[dict], zoom_params: dict | No
         env = np.where(u < peak,
                        np.sin(0.5 * math.pi * (u / peak)) ** 2,
                        np.cos(0.5 * math.pi * ((u - peak) / (1 - peak))) ** 2)
+        if preset == "soft":
+            # Roll off the noise above the moving band to soften its top end.
+            window = np.hanning(21)
+            out = np.convolve(out, window / window.sum(), mode="same")
         out *= env
         out /= (np.max(np.abs(out)) + 1e-9)
-        return out * amp
+        return out
 
-    for e in events:
-        add(click(), e["time"] - 0.006, pan=0.0, gain=0.62)
-    if zoom_params is not None:
+    legacy = preset == "ui-click"
+    if legacy:
+        for e in events:
+            add(legacy_click(), e["time"] - 0.006, gain=0.62)
+    else:
+        click = _soft_click()
+        for e in events:
+            add(click, e["time"], gain=0.34)
+
+    if zoom_params is not None and preset != "minimal":
         for start, end, z0, z1, _, _ in build_zoom_segments(events, duration, zoom_params):
-            if end - start < 1 / FPS:
+            if end - start < 1 / FPS or z0 == z1:
                 continue
             if z1 > z0:
-                add(whoosh(end - start, 380, 2600, peak=0.72), start, pan=-0.15, gain=0.42)
-            elif z1 < z0:
-                add(whoosh(end - start, 2400, 320, peak=0.35), start, pan=0.12, gain=0.30)
-    peak = np.max(np.abs(mix))
-    if peak > 0:
+                low, high, gain = (380, 2600, 0.42) if legacy else (330, 1360, 0.052)
+                add(whoosh(end - start, low, high, peak=0.72), start, pan=-0.15, gain=gain)
+            else:
+                high, low, gain = (2400, 320, 0.30) if legacy else (1150, 290, 0.038)
+                add(whoosh(end - start, high, low, peak=0.35), start, pan=0.12, gain=gain)
+
+    peak = np.max(np.abs(mix), initial=0.0)
+    if legacy and peak > 0:
         mix = mix / peak * 0.70
-    mix = np.tanh(mix * 1.15) / np.tanh(1.15) * 0.70
-    pcm = (np.clip(mix, -1, 1) * 32767).astype(np.int16)
+        mix = np.tanh(mix * 1.15) / np.tanh(1.15) * 0.70
+    elif peak > 0.63:
+        # Keep headroom for AAC on coincident taps without boosting quiet sounds.
+        mix *= 0.63 / peak
+    pcm = (np.clip(mix * volume, -1, 1) * 32767).astype("<i2")
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
         w.setnchannels(2)
@@ -414,8 +540,9 @@ def audit_video(path: Path) -> dict:
 
 # --------------------------------------------------------------------------- variants
 def render_variant(run: str, master: str | None = None, name: str | None = None,
-                   zoom: dict | None = None, sound: bool = False, preset: str = "ui-click",
-                   audit: bool = True) -> dict:
+                   zoom: dict | None = None, sound: bool = False, preset: str = "soft",
+                   audit: bool = True, volume: float = 1.0, background: str | None = None) -> dict:
+    validate_sound(preset, volume)
     run_dir = find_run(run)
     if name is not None and (not name.strip() or name.startswith(".") or name.endswith(".audit") or Path(name).name != name or "\\" in name):
         raise ValueError("name must be a single, visible file stem")
@@ -429,28 +556,30 @@ def render_variant(run: str, master: str | None = None, name: str | None = None,
         raise ValueError("master must be an MP4 inside the run")
     if not master_path.is_file():
         raise FileNotFoundError(f"master not found: {master_path}")
+    if background is not None and master_path != run_dir / "showtime.mp4":
+        raise ValueError("Background replacement requires the run's stationary showtime.mp4")
     duration = probe_video(master_path)["duration"]
     events = events_for_master(run_dir, master_path)["events"] if zoom or sound else []
     events = sorted((e for e in events if 0 <= e["time"] < duration), key=lambda e: e["time"])
     stem = name or ("variant-" + time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:10])
-    out_dir = EXPORTS / run_dir.name
+    out_dir = exports_root() / run_dir.name
     if out_dir.is_symlink() or out_dir.resolve() == run_dir:
         raise ValueError("invalid export directory")
     out_dir.mkdir(parents=True, exist_ok=True)
     final = out_dir / f"{stem}.mp4"
-    recipe = {"run_id": run_dir.name, "master": str(master_path), "duration": duration,
+    recipe = {"run_id": run_dir.name, "background": background, "master": str(master_path), "duration": duration,
               "zoom": zoom if zoom else None, "sound": bool(sound), "sound_preset": preset if sound else None,
-              "events": events, "created": time.strftime("%Y-%m-%d %H:%M:%S")}
+              "volume": volume if sound else None, "events": events, "created": time.strftime("%Y-%m-%d %H:%M:%S")}
     with tempfile.TemporaryDirectory(dir=out_dir) as td:
         work = Path(td)
         staged = work / final.name
         video_src = master_path
-        if zoom:
+        if zoom or background is not None:
             zoomed = work / ".zoomed.mp4"
-            render_zoom_frames(master_path, zoomed, events, zoom)
+            render_zoom_frames(master_path, zoomed, events, zoom, background)
             video_src = zoomed
         if sound:
-            wav_bytes = synth_soundtrack(duration, events, zoom if zoom else None, preset)
+            wav_bytes = synth_soundtrack(duration, events, zoom if zoom else None, preset, volume)
             mux_audio(video_src, wav_bytes, staged)
         else:
             shutil.copyfile(video_src, staged)
@@ -474,9 +603,10 @@ def render_variant(run: str, master: str | None = None, name: str | None = None,
 
 def list_exports(run_id: str | None = None) -> list[dict]:
     out = []
-    if not EXPORTS.is_dir():
+    root = exports_root()
+    if not root.is_dir():
         return out
-    for d in sorted(EXPORTS.iterdir()):
+    for d in sorted(root.iterdir()):
         if not d.is_dir() or (run_id and run_id not in d.name):
             continue
         for meta in sorted(d.glob("*.json")):
@@ -486,7 +616,8 @@ def list_exports(run_id: str | None = None) -> list[dict]:
                 continue
             out.append({"run_id": d.name, "name": meta.stem, "master": j.get("master"), "file": str(mp4), "meta": str(meta),
                         "sha256": j.get("sha256"), "duration": j.get("duration"),
-                        "zoom": j.get("zoom"), "sound": j.get("sound"),
+                        "zoom": j.get("zoom"), "background": j.get("background"), "sound": j.get("sound"),
+                        "sound_preset": j.get("sound_preset"), "volume": j.get("volume", 1.0 if j.get("sound") else None),
                         "audit_passed": (j.get("audit") or {}).get("passed"),
                         "info": j.get("info") or probe_video(mp4)})
     return out
@@ -504,11 +635,15 @@ if __name__ == "__main__":
         ap.add_argument("--master", default=None)
         ap.add_argument("--name", default=None)
         ap.add_argument("--zoom", default=None, help="JSON object or 'none'")
+        ap.add_argument("--background", help="#RRGGBB, #RRGGBB:#RRGGBB or absolute path to PNG/JPEG")
         ap.add_argument("--sound", action="store_true")
+        ap.add_argument("--preset", choices=SOUND_PRESETS, default="soft")
+        ap.add_argument("--volume", type=float, default=1.0, help="Linear gain from 0 to 1")
         ap.add_argument("--no-audit", action="store_true")
         a = ap.parse_args(sys.argv[2:])
         z = None
         if a.zoom and a.zoom != "none":
             z = json.loads(a.zoom)
-        res = render_variant(a.run, a.master, a.name, z, a.sound, audit=not a.no_audit)
+        res = render_variant(a.run, a.master, a.name, z, a.sound, preset=a.preset, audit=not a.no_audit,
+                             volume=a.volume, background=a.background)
         print(json.dumps(res, ensure_ascii=False, indent=2))

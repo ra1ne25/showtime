@@ -1,0 +1,101 @@
+# Showtime Studio · English guide
+
+[Русский](GUIDE.ru.md) · [Agent prompts and MCP examples](PROMPTS.en.md) · [Studio overview](README.md)
+
+Studio creates variants of a finished showtime recording. You can edit in a local browser or ask an MCP agent to render the same settings. To record your first iOS demo, follow the [showtime recording guide](../docs/install.md) using this fork's checkout.
+
+## Install
+
+For a fresh installation, clone the branch containing Studio. If you already have this branch, start in the repository root and skip the clone.
+
+```sh
+git clone --branch studio-mcp https://github.com/ra1ne25/showtime.git ~/showtime-studio
+cd ~/showtime-studio
+```
+
+Use Python 3.12 and FFmpeg with ffprobe, libx264 and AAC. On macOS you can install them with `brew install python@3.12 ffmpeg`. On Linux, use your distribution's packages.
+
+If the root `.venv` is missing, create it for showtime's delivery audit.
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+```
+
+Install Studio into its own `studio/.venv` and open the gallery.
+
+```sh
+PYTHON=python3.12 ./studio/setup.sh
+./studio/start.sh
+```
+
+Setup uses uv when available and falls back to pip. Start opens or reuses the gallery at [127.0.0.1:8765](http://127.0.0.1:8765/) by default. For a foreground session, run `studio/.venv/bin/python studio/server.py --open` instead and stop with Ctrl+C.
+
+## Choose folders
+
+Open **Папки** (Folders). Enter absolute paths to existing directories. On macOS you can also use the system folder picker.
+
+- **Runs** can point to one project containing `run.json` or its parent containing several projects.
+- **Exports** should point to a separate writable folder. Studio groups variants by run ID inside it.
+
+For example, use `/Users/you/showtime-runs` and `/Users/you/Movies/Studio`. Saved choices in `studio/.folders.json` take priority over `SHOWTIME_RUNS` and `SHOWTIME_STUDIO_EXPORTS`. The browser and agent share these settings for the same checkout. Changing folders leaves existing files in place. The defaults are `~/showtime-runs` and `studio/exports`.
+
+A finished project typically looks like this.
+
+```text
+showtime-runs/
+└── demo/
+    ├── run.json
+    ├── showtime.mp4
+    ├── edit/events.json
+    └── stage/
+        ├── geometry.json
+        ├── device-layer.png
+        └── screen-mask.png
+```
+
+For zoom or sound, Studio reads edited tap events from `artifacts.events` in `run.json`, then tries `edit2/events.json` and `edit/events.json`. The screen rectangle in `stage/geometry.json` maps taps onto the video. Keep those files with the master.
+
+## Make and compare a variant
+
+1. Select **Исходный проект** (Source project). For camera moves or background replacement, use a silent 1920 × 1920 master at 60 fps.
+2. Set **Приближение** (Zoom). Try 1.25× for a gentle close-up or 1× to leave the camera still. Under **Фокус** (Focus), choose `first-centered` to keep the first tap centered and follow later taps, `centered` to keep every close-up centered, or `target` to follow each tap.
+3. Under **Звук** (Sound), choose a preset and adjust volume. Try `soft` at 60%. Click **Прослушать** (Listen) to hear a sample before rendering. Studio replaces the soundtrack with synthesized stereo AAC when sound is enabled.
+4. To change the background, open **Фон** (Background). Pick a solid color, a vertical gradient, or enter the absolute path to a PNG or JPEG. Use a standard showtime master with a stationary phone and the original `stage/` geometry, device layer and screen mask. Studio crops the image around its center to fill the square canvas. Leave the background unchanged for footage with a moving phone.
+5. Click **Создать вариант** (Create variant). Each browser render gets a fresh filename. Use **Показать мастер** (Show master) to compare at the same playback time.
+6. Use **Скачать MP4** (Download MP4) for sharing. **Копировать ссылку** (Copy link) gives you a local preview link that includes the file path and works on this computer.
+
+| Sound preset in the gallery | What you hear |
+| --- | --- |
+| Мягкие клики и движение · `soft` (default) | Soft taps with a subtle whoosh during zooms |
+| Только мягкие клики · `minimal` | Taps only, even during zooms |
+| Классический · `ui-click` | The original click and zoom effects |
+
+The export folder contains the MP4, a JSON recipe and, when audited, an `.audit.json` report. The delivery audit checks the video stream. For files with audio, Studio copies the video stream without re-encoding into a temporary MP4 and reports audio metadata separately. Listen to the result to judge timing and loudness.
+
+## Connect an agent
+
+Add a local stdio MCP server named `showtime-studio` in your agent's settings. Replace the example checkout path with your own. This example uses a client with separate command and argument fields.
+
+```json
+{
+  "mcpServers": {
+    "showtime-studio": {
+      "command": "/Users/you/showtime-studio/studio/.venv/bin/python",
+      "args": ["/Users/you/showtime-studio/studio/mcp_server.py"]
+    }
+  }
+}
+```
+
+For clients with a single command array, put the Python executable first and the script second. Allow enough time for encoding, for example 600 seconds. Reload the client and ask it to run `doctor`, then `get_folders` and `list_works`. See [ready-to-use prompts](PROMPTS.en.md).
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Setup stops | Run `python3 studio/doctor.py` before installation or `studio/.venv/bin/python studio/doctor.py --json` afterward. Follow the repair hints. |
+| The gallery is empty | Check **Папки** and locate the project's `run.json`. An empty library produces a warning. |
+| The gallery shows old controls | Restart the previous Studio server after upgrading. Check `studio/server.log` for startup errors. |
+| The default port is busy | Run `SHOWTIME_STUDIO_PORT=8766 ./studio/start.sh`. Set the same variable for your MCP process. |
+| A render finishes but fails audit | Inspect `audit.failures` and the report path. Check the master's frame rate, dimensions and codec. |

@@ -44,6 +44,17 @@ def encoders():
     return "libx264 + AAC"
 
 
+def ffmpeg_shim():
+    """FFmpeg 9 removed -vsync; upstream render_quality needs the studio/bin wrapper."""
+    import studio_core
+    studio_core.ensure_ffmpeg_shim()
+    shim = studio_core.SHIM_DIR / "ffmpeg"
+    result = subprocess.run([str(shim), "-vsync", "0", "-version"], capture_output=True, text=True, timeout=15)
+    if result.returncode or not result.stdout.strip():
+        raise RuntimeError((result.stderr.strip() or "ffmpeg shim failed")[-300:])
+    return "ffmpeg 9 -vsync passthrough via " + str(shim.parent)
+
+
 def check():
     checks = []
 
@@ -70,6 +81,10 @@ def check():
     test("Showtime audit", lambda: command(str(ROOT.parent / ".venv/bin/python"),
          str(ROOT.parent / "scripts/render_quality.py"), "--help").splitlines()[0],
          "Set up the upstream environment following docs/install.md.")
+    test("AXe", lambda: command("axe", "--version").splitlines()[0].strip(),
+         "Install AXe for simulator input: brew install cameroncooke/axe/axe")
+    test("FFmpeg shim", ffmpeg_shim,
+         "Set SHOWTIME_STUDIO_BIN to a writable directory so Studio can create its ffmpeg shim.")
     paths = folders.get_folders()
     test("SHOWTIME_STUDIO_EXPORTS", lambda: writable(Path(paths["exports"])),
          "Choose a writable export directory in Studio.")

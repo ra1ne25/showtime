@@ -1,6 +1,6 @@
 # Showtime Studio
 
-[Development handoff / Что осталось доделать](HANDOFF.md) · The new simulator recording wizard is still in development.
+[Development notes / Заметки о разработке](HANDOFF.md) · Create a video from scratch in the browser: pick a simulator and app, write a scenario, record a manual draft and hand a ready brief to an agent.
 
 **Showtime Studio** · [English guide](GUIDE.en.md) · [AI prompts](PROMPTS.en.md) · [Инструкция](GUIDE.ru.md) · [Промпты для ИИ](PROMPTS.md)
 
@@ -39,6 +39,17 @@ Use **Скачать MP4** to get the video for sharing.
 For a transparent still from the project-root `showtime.mp4`, choose **Фон** →
 **Прозрачный**, select a time in **Предпросмотр**, then click **Скачать PNG**.
 The 1920 × 1920 RGBA image preserves transparency. The checkerboard appears only in the preview.
+
+Use **Новое видео** to create a video from scratch: choose a simulator (boot it if needed),
+pick an installed app, describe the scenario, framing and recording limit, and create a Studio project.
+**Мои сценарии** reopens saved briefs. **Открыть приложение** launches the app and **Начать запись**
+records a manual draft of the whole simulator screen (with a warning, live timer and Stop button that
+stays available after closing the dialog or reloading the page; auto-stop at the limit). The draft
+`draft-*.mp4` is a rough draft, not an approved showtime take. **Задание для ИИ** on a saved scenario
+builds an RU/EN brief with `SKILL.md`, `run.json`, `studio-brief.json`, app, simulator and scenario paths.
+The gallery server exposes these steps as `POST /api/production/<action>` (`devices`, `apps`, `boot`,
+`projects`, `create`, `launch`, `record`, `status`, `stop`), locks folder changes while recording and
+runs `capture.shutdown()` on normal exit and SIGTERM.
 
 Use **Открыть MP4** to watch a standalone file outside a project. Direct effects rendering
 requires a project. Open **Задание для ИИ**, choose RU or EN and a task, check the local paths,

@@ -121,3 +121,7 @@ printf '%s\n' "$PWD/studio/.venv/bin/python" "$PWD/studio/mcp_server.py"
 ```json
 {"name":"preview_url","arguments":{"open":true}}
 ```
+
+### Продолжить проект Studio по брифу
+
+Сохранённые сценарии можно передать агенту кнопкой **Задание для ИИ** в мастере. Агент получит пути к `SKILL.md`, `run.json`, `studio-brief.json`, приложению, симулятору и сценарию и продолжит работу в папке проекта. Бриф и ручной `draft-*.mp4` не являются согласованной финальной съёмкой: агент проходит подготовку, утверждение и финальную запись по `docs/showtime-execution.md` и `docs/review-workflow.md` и не подделывает approvals.

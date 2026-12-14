@@ -137,3 +137,7 @@ Set `open` to `false` to get the local URL without opening a browser window.
 ```json
 {"name":"preview_url","arguments":{"open":true}}
 ```
+
+### Continue a Studio brief
+
+The **Задание для ИИ** button on a saved scenario hands the brief to an agent with paths to `SKILL.md`, `run.json`, `studio-brief.json`, the app, simulator and scenario. The agent continues in the project folder. The brief and a manual `draft-*.mp4` are not an approved final take: follow `docs/showtime-execution.md` and `docs/review-workflow.md`, get the scenario approved and never fake approvals.

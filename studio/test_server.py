@@ -57,7 +57,7 @@ class GalleryTests(unittest.TestCase):
                             **{"Content-Type": "application/json"})
 
     def test_assets_and_version(self):
-        self.assertEqual(json.loads(self.request("/api/health")[1])["api"], 5)
+        self.assertEqual(json.loads(self.request("/api/health")[1])["api"], 6)
         with patch.object(server, "PAGE", self.base / "gallery.html"):
             for name, mime in [("gallery.css", "text/css"), ("gallery.js", "text/javascript")]:
                 (self.base / name).write_bytes(b"asset")
@@ -235,3 +235,36 @@ class GalleryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_gallery_contains_wizard(self):
+        page = server.PAGE.read_text(encoding="utf-8")
+        for element in ("newVideo", "wizard", "devices", "apps", "scenario", "saveBrief",
+                        "launch", "record", "stop", "captureBar", "saved"):
+            self.assertIn(f'id="{element}"', page)
+        start = page.index('<dialog id="wizard">')
+        dialog = page[start:page.index("</dialog>", start)]
+        self.assertIn('id="newVideo"', page[:start])
+        self.assertNotIn('id="captureBar"', dialog)
+        self.assertIn('id="captureBar"', page[start:])
+        self.assertIn('value="brief"', page)
+
+    def test_production_routes(self):
+        with patch.object(server.production, "dispatch", return_value=[{"id": "dev"}]) as dispatch:
+            status, body, _ = self.post("/api/production/devices", {})
+        self.assertEqual((status, json.loads(body)), (200, [{"id": "dev"}]))
+        dispatch.assert_called_once_with("devices", {})
+        with patch.object(server.production, "dispatch", side_effect=ValueError("bad")):
+            status, body, _ = self.post("/api/production/boot", {"device": "x"})
+        self.assertEqual((status, json.loads(body)), (400, {"error": "bad"}))
+        with patch.object(server.production, "dispatch", side_effect=RuntimeError("boom")):
+            status, body, _ = self.post("/api/production/record", {"id": "x", "confirm": True})
+        self.assertEqual(status, 500)
+        self.assertEqual(self.post("/api/production/unknown", {})[0], 404)
+        self.assertEqual(self.request("/api/production/status", "POST", "{}", Origin="http://evil",
+                                      **{"Content-Type": "application/json"})[0], 403)
+
+    def test_folders_locked_while_recording(self):
+        with patch.object(server.capture, "status", return_value={"state": "recording"}):
+            status, body, _ = self.post("/api/folders", {"runs": str(self.run)})
+        self.assertEqual(status, 400)
+        self.assertIn("запис", json.loads(body)["error"])

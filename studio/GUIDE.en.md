@@ -56,6 +56,19 @@ showtime-runs/
 
 For zoom or sound, Studio reads edited tap events from `artifacts.events` in `run.json`, then tries `edit2/events.json` and `edit/events.json`. The screen rectangle in `stage/geometry.json` maps taps onto the video. Keep those files with the master.
 
+## Create a video from scratch
+
+The **Новое видео** (New video) button in the header opens the wizard; it is available even when the library is empty.
+
+1. **Новый проект** (New project) tab: choose an iOS simulator (a running one is marked «запущен»). For a shut-down device click **Запустить симулятор** and wait for it to boot; **Обновить** refreshes the list.
+2. When the simulator is running its installed apps load; filter by name or bundle ID. Optionally set the app source folder with **Обзор**.
+3. Fill **Название проекта** (title) and **Что показать в видео** (scenario: starting screen, taps, visible result), choose framing and the recording limit, then click **Создать проект**. Studio creates a `studio-…` folder in the runs folder with `run.json`, `studio-brief.json` and status `planning`. A project cannot be created inside another project.
+4. The **Мои сценарии** (My scenarios) tab lists saved projects; select one to see its device, app, scenario text and project path.
+5. **Открыть приложение** (Open app) launches the app on the chosen simulator. Studio locates Simulator.app from the active Xcode (`xcode-select -p`) and opens it for that UDID when present. On Xcode 27 without Simulator.app the app still launches headlessly via `simctl launch` and success is confirmed by the running process — an opened window alone is not treated as a launch.
+6. **Начать запись** (Start recording) first warns that the whole simulator screen is captured, without microphone. Click **Подтвердить запись** (Confirm). The dialog closes and a bottom bar shows a timer and **Остановить запись** (Stop); it stays available after closing the dialog and after reloading the page. Recording stops automatically at the limit. Folders cannot be changed while recording.
+7. The `draft-*.mp4` appears in the project and opens in the gallery. It is only a manual draft, not an approved final showtime take.
+8. **Задание для ИИ** on a saved scenario generates an RU/EN brief with paths to `SKILL.md`, `run.json`, `studio-brief.json`, the app, simulator and scenario. The agent continues inside the created project folder following `docs/showtime-execution.md` and `docs/review-workflow.md` without faking approvals, and checks AXe and FFmpeg 9 compatibility through `studio/bin`.
+
 ## Open a standalone MP4 and prepare an AI task
 
 Click **Открыть MP4** (Open MP4) to select a local file outside a project. You can watch the clip and prepare instructions for an agent even if your library is empty. Rendering effects directly in Studio requires a showtime project.
@@ -113,4 +126,6 @@ For clients with a single command array, put the Python executable first and the
 | The gallery is empty | Check **Папки** and locate the project's `run.json`. An empty library produces a warning. |
 | The gallery shows old controls | Restart the previous Studio server after upgrading. Check `studio/server.log` for startup errors. |
 | The default port is busy | Run `SHOWTIME_STUDIO_PORT=8766 ./studio/start.sh`. Set the same variable for your MCP process. |
+| No Simulator window opens | Studio looks for Simulator.app in the active Xcode. Xcode 27 may not ship it — the app still launches and records through `simctl`, and launch is confirmed by the running process. Check **Диагностика → AXe**. |
+| Recording error | Make sure the simulator is booted and the app is open. Do not stop within the first seconds: `simctl` may not have written frames yet. Check `studio/server.log` and retry. |
 | A render finishes but fails audit | Inspect `audit.failures` and the report path. Check the master's frame rate, dimensions and codec. |

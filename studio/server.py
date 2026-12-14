@@ -8,6 +8,7 @@ import json
 import mimetypes
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -22,12 +23,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import studio_core as core
+import capture
 import folders
+import production
 
 PORT = int(os.environ.get("SHOWTIME_STUDIO_PORT", "8765"))
 PAGE = Path(__file__).with_name("gallery.html")
-HEALTH = {"ok": True, "studio": str(core.STUDIO), "api": 5}
+HEALTH = {"ok": True, "studio": str(core.STUDIO), "api": 6}
 ASSETS = {"/gallery.js": "text/javascript; charset=utf-8", "/gallery.css": "text/css; charset=utf-8"}
+PRODUCTION_ACTIONS = ("devices", "apps", "boot", "projects", "create", "launch", "record", "status", "stop")
 RENDER_LOCK = threading.Lock()
 SELECTION_LOCK = threading.Lock()
 SELECTIONS = OrderedDict()
@@ -184,8 +188,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._local():
             return self._json(403, {"error": "Use the local Studio origin"})
-        if self.path not in ("/api/render", "/api/preview", "/api/png", "/api/folders", "/api/choose",
-                             "/api/browse", "/api/select-video"):
+        action = None
+        if self.path.startswith("/api/production/"):
+            action = self.path.removeprefix("/api/production/")
+            if action not in PRODUCTION_ACTIONS:
+                return self._json(404, {"error": "Unknown endpoint"})
+        elif self.path not in ("/api/render", "/api/preview", "/api/png", "/api/folders", "/api/choose",
+                               "/api/browse", "/api/select-video"):
             return self._json(404, {"error": "Unknown endpoint"})
         if self.headers.get_content_type() != "application/json":
             return self._json(415, {"error": "Expected application/json"})
@@ -209,6 +218,8 @@ class Handler(BaseHTTPRequestHandler):
                                     capture_output=True, text=True)
             return self._json(200, {"path": result.stdout.strip() if not result.returncode else None})
         try:
+            if action is not None:
+                return self._json(200, production.dispatch(action, data))
             if self.path == "/api/select-video":
                 return self._json(200, select_video(data))
             if self.path == "/api/browse":
@@ -224,6 +235,8 @@ class Handler(BaseHTTPRequestHandler):
                 if self.path == "/api/folders":
                     if not isinstance(data, dict) or set(data) - {"runs", "exports"}:
                         raise ValueError("Expected runs or exports")
+                    if capture.status()["state"] in ("recording", "finishing"):
+                        raise ValueError("Не меняйте папки во время записи черновика")
                     result = folders.set_folders(**data)
                 else:
                     result = render_request(data)
@@ -375,15 +388,28 @@ def main():
     parser.add_argument("--port", type=int, default=PORT)
     parser.add_argument("--open", action="store_true")
     args = parser.parse_args()
-    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as httpd:
+    httpd = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    stopping = threading.Event()
+
+    def request_stop(_signum=None, _frame=None):
+        if stopping.is_set():
+            return
+        stopping.set()
+        threading.Thread(target=httpd.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, request_stop)
+    signal.signal(signal.SIGINT, request_stop)
+    try:
         url = f"http://127.0.0.1:{httpd.server_port}/"
         print(f"showtime studio UI: {url}", flush=True)
         if args.open:
             webbrowser.open(url)
+        httpd.serve_forever()
+    finally:
         try:
-            httpd.serve_forever()
-        except KeyboardInterrupt:
-            pass
+            capture.shutdown()
+        finally:
+            httpd.server_close()
 
 
 if __name__ == "__main__":

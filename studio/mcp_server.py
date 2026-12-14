@@ -159,6 +159,10 @@ def call_tool(name: str, args: dict) -> dict:
         import folders
         if name == "get_folders":
             return folders.get_folders()
+        if name == "set_folders":
+            import capture
+            if capture.status()["state"] in ("recording", "finishing"):
+                raise ValueError("Do not change folders while a draft recording is in progress")
         for key, value in args.items():
             path = Path(value)
             if not path.is_absolute() or not path.is_dir():

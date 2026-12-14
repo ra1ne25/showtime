@@ -490,6 +490,7 @@ function promptText(){
   const en=$('language').value==='en'
   const tr=(ru,eng)=>en?eng:ru
   const goal=$('goal').value
+  if(goal==='brief'&&briefProject) return briefPrompt(en)
   const settings=source()?recipe():null
   const folderSpec=JSON.stringify({runs:previous.runs,exports:previous.exports})
   const lines=[
@@ -537,6 +538,7 @@ $('agent').onclick=async()=>{
     options[0].disabled=!source()||mode==='transparent'||$('render').disabled
     options[1].disabled=source()?.id!=='showtime.mp4'||$('preview').disabled
     options[2].disabled=options[3].disabled=!current
+    if(options[5]) options[5].disabled=!activePlan
     $('goal').value=!current?'discover':mode==='transparent'&&!options[1].disabled?'png':
       !options[0].disabled?'render':current.external?'prepare':'audit'
     updatePrompt()
@@ -556,3 +558,242 @@ $('copyPrompt').onclick=async()=>{
 }
 
 poll()
+
+// ---------- Мастер «Новое видео» ----------
+let devList=[],appList=[],savedPlans=[],activePlan=null,briefProject=null,wizardWarned=false
+let captureWatch=null,captureBarBusy=false,activeCaptureState='idle'
+const prod=(action,data={})=>post('/api/production/'+action,data)
+const fmtElapsed=s=>{s=Math.max(0,Math.floor(s));return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')}
+function setProgress(text,bad=false){$('progress').textContent=text||'';$('progress').className=bad?'bad':''}
+
+async function loadDevices(keep){
+  const select=$('devices')
+  const previous=keep||select.value
+  devList=await prod('devices')
+  select.replaceChildren(...devList.map(d=>new Option(d.name+' · '+d.runtime+' · '+(d.state==='Booted'?'запущен':'выключен'),d.id)))
+  if(devList.some(d=>d.id===previous)) select.value=previous
+  await deviceChanged()
+}
+async function deviceChanged(){
+  const dev=devList.find(d=>d.id===$('devices').value)
+  $('boot').hidden=!dev||dev.state==='Booted'
+  if(dev&&dev.state==='Booted') await loadApps()
+  else { appList=[]; renderApps() }
+  validateBrief()
+}
+async function loadApps(){
+  const device=$('devices').value
+  try{ appList=await prod('apps',{device}) }
+  catch(error){ appList=[]; setProgress(error.message,true) }
+  renderApps()
+}
+function renderApps(){
+  const query=$('appSearch').value.trim().toLowerCase()
+  const select=$('apps')
+  const previous=select.value
+  const list=appList.filter(a=>(a.name+' '+a.id).toLowerCase().includes(query))
+  select.replaceChildren(...list.map(a=>new Option(a.name+' — '+a.id,a.id)))
+  if(list.some(a=>a.id===previous)) select.value=previous
+  else if(list.length) select.value=list[0].id
+  $('appId').textContent=list.length?('Bundle ID: '+select.value):(appList.length?'Нет совпадений':'Приложения появятся после запуска симулятора')
+  validateBrief()
+}
+function briefPayload(){
+  const duration=Number($('duration').value)
+  const payload={title:$('projectTitle').value.trim(),scenario:$('scenario').value.trim(),
+    device:$('devices').value,app:$('apps').value,layout:$('layout').value,duration}
+  const folder=$('appFolder').value.trim()
+  if(folder) payload.app_path=folder
+  return payload
+}
+function validateBrief(){
+  const p=briefPayload()
+  const ok=Boolean(p.title&&p.scenario&&p.device&&p.app&&Number.isInteger(p.duration)&&p.duration>=5&&p.duration<=180)
+  $('saveBrief').disabled=!ok
+  return ok
+}
+for(const id of ['projectTitle','scenario','layout','duration','appFolder']) $(id).oninput=validateBrief
+$('appSearch').oninput=renderApps
+$('devices').onchange=deviceChanged
+$('apps').onchange=renderApps
+$('reloadDevices').onclick=async()=>{ try{ await loadDevices(true); setProgress('Список симуляторов обновлён') }catch(error){ setProgress(error.message,true) } }
+$('boot').onclick=async()=>{
+  const device=$('devices').value
+  if(!device)return
+  $('boot').disabled=true; setProgress('Запуск симулятора… это может занять до минуты')
+  try{
+    await prod('boot',{device})
+    await loadDevices(device)
+    setProgress('Симулятор запущен')
+  }catch(error){ setProgress(error.message,true) }
+  finally{ $('boot').disabled=false }
+}
+$('pickCode').onclick=async()=>{
+  try{ const r=await post('/api/choose',{}); if(r.path)$('appFolder').value=r.path; validateBrief() }
+  catch(error){ setProgress(error.message,true) }
+}
+
+function showWizardTab(tab){
+  const create=tab==='create'
+  $('createTab').setAttribute('aria-pressed',String(create))
+  $('existingTab').setAttribute('aria-pressed',String(!create))
+  $('briefForm').hidden=!create
+  $('plans').hidden=create
+  if(!create) loadPlans()
+}
+$('createTab').onclick=()=>showWizardTab('create')
+$('existingTab').onclick=()=>showWizardTab('existing')
+
+async function loadPlans(selectId){
+  try{ savedPlans=await prod('projects') }
+  catch(error){ setProgress(error.message,true); return }
+  const select=$('saved')
+  select.replaceChildren(...savedPlans.map(p=>new Option(p.brief.title||p.id,p.id)))
+  if(!savedPlans.length){
+    $('plan').hidden=true
+    setProgress('Сохранённых сценариев пока нет. Создайте проект на вкладке «Новый проект».')
+    return
+  }
+  const wanted=savedPlans.find(p=>p.id===(selectId||activePlan?.id))?.id||savedPlans[0].id
+  select.value=wanted
+  showPlan(savedPlans.find(p=>p.id===wanted))
+}
+function showPlan(project){
+  if(!project)return
+  activePlan=project
+  const b=project.brief
+  $('plan').hidden=false
+  $('deviceSummary').textContent=(b.device_name||'Симулятор')+' ('+b.device+') · '+b.app_name+' ('+b.app+')'
+  $('story').textContent=b.scenario
+  $('planPath').textContent='Проект: '+project.path
+  $('saved').value=project.id
+  $('destination').textContent='Проект создан: '+project.path
+  setProgress('')
+  updateCaptureBar(activeCaptureState)
+}
+$('saved').onchange=()=>{ showPlan(savedPlans.find(p=>p.id===$('saved').value)) }
+
+$('briefForm').onsubmit=async event=>{
+  event.preventDefault()
+  if(!validateBrief())return
+  $('saveBrief').disabled=true
+  setProgress('Создаю проект…')
+  try{
+    const project=await prod('create',briefPayload())
+    await loadPlans(project.id)
+    showWizardTab('existing')
+    setProgress('Проект создан: '+project.path)
+    snapshot=null
+    await refresh().catch(()=>{})
+  }catch(error){ setProgress(error.message,true) }
+  finally{ validateBrief() }
+}
+
+$('sendBrief').onclick=()=>{
+  if(!activePlan)return
+  briefProject=activePlan
+  $('goal').value='brief'
+  updatePrompt()
+  $('ai').showModal()
+}
+
+$('launch').onclick=async()=>{
+  if(!activePlan)return
+  $('launch').disabled=true
+  setProgress('Открываю приложение на симуляторе…')
+  try{
+    const r=await prod('launch',{id:activePlan.id})
+    setProgress(r.window?'Приложение открыто.':'Приложение запущено (окно Simulator недоступно в этой версии Xcode).')
+  }catch(error){ setProgress(error.message,true) }
+  finally{ $('launch').disabled=false }
+}
+$('record').onclick=async()=>{
+  if(!activePlan)return
+  if(!wizardWarned){
+    wizardWarned=true
+    $('record').textContent='Подтвердить запись'
+    setProgress('Запись захватит весь экран выбранного симулятора, без микрофона. Подготовьте нужный экран в приложении и нажмите «Подтвердить запись». Остановить запись можно кнопкой внизу страницы или автоматически по лимиту '+activePlan.brief.duration+' с.')
+    return
+  }
+  $('record').disabled=true
+  try{
+    const st=await prod('record',{id:activePlan.id,confirm:true})
+    wizardWarned=false
+    $('record').textContent='Начать запись'
+    $('wizard').close()
+    startCaptureWatch(st)
+  }catch(error){ wizardWarned=false; $('record').textContent='Начать запись'; setProgress(error.message,true) }
+  finally{ $('record').disabled=false }
+}
+
+function updateCaptureBar(st){
+  activeCaptureState=st?.state||'idle'
+  const active=activeCaptureState==='recording'||activeCaptureState==='finishing'
+  $('captureBar').hidden=!active
+  if(!active)return
+  $('elapsed').textContent=activeCaptureState==='recording'
+    ? '● Запись · '+fmtElapsed(st.elapsed||0)
+    : 'Завершаем запись…'
+  $('stop').disabled=activeCaptureState!=='recording'
+}
+function stopCaptureWatch(){ if(captureWatch){clearInterval(captureWatch);captureWatch=null} }
+async function captureTick(){
+  try{
+    const st=await prod('status')
+    updateCaptureBar(st)
+    if(st.state==='ready'){
+      stopCaptureWatch()
+      $('filter').value=''
+      await refresh(st.file)
+      $('status').textContent='Черновик сохранён: '+st.file.split('/').pop()
+    }else if(st.state==='error'){
+      stopCaptureWatch()
+      $('status').textContent='Ошибка записи: '+(st.error||'неизвестная ошибка')
+    }
+  }catch(error){
+    stopCaptureWatch()
+    $('status').textContent='Потеряна связь со Studio: '+error.message
+  }
+}
+function startCaptureWatch(st){
+  updateCaptureBar(st)
+  stopCaptureWatch()
+  captureWatch=setInterval(captureTick,500)
+  captureTick()
+}
+$('stop').onclick=async()=>{
+  if(captureBarBusy)return
+  captureBarBusy=true
+  $('stop').disabled=true
+  try{ const st=await prod('stop'); updateCaptureBar(st) }
+  catch(error){ $('status').textContent=error.message }
+  finally{ captureBarBusy=false }
+}
+$('exitWizard').onclick=()=>$('wizard').close()
+$('newVideo').onclick=async()=>{
+  setProgress(''); wizardWarned=false; $('record').textContent='Начать запись'
+  showWizardTab('create')
+  $('wizard').showModal()
+  try{ await readFolders(); $('destination').textContent='Проект будет создан в папке: '+previous.runs }catch{}
+  try{ await loadDevices(true) }catch(error){ setProgress(error.message,true) }
+}
+
+function briefPrompt(en){
+  const p=briefProject||activePlan
+  if(!p) return ''
+  const b=p.brief
+  const appDir=b.app_path||''
+  const deviceText=(b.device_name?b.device_name+' ':'')+'('+b.device+')'
+  const appText=(b.app_name?b.app_name+' ':'')+'('+b.app+')'
+  if(en) return [
+    'Continue creating this app demo video in the Showtime Studio project. First read SKILL.md: '+b.skill_path+' and docs/showtime-execution.md, docs/review-workflow.md.',
+    'Project: '+p.path+'\nrun.json: '+p.path+'/run.json\nBrief: '+p.path+'/studio-brief.json\nApp: '+appText+' · source: '+appDir+'\nSimulator: '+deviceText+'\nScenario: '+b.scenario+'\nLayout: '+b.layout+', recording limit: '+b.duration+' s',
+    'Continue inside the created project folder. studio-brief.json and a manual draft-*.mp4 are only a brief and a rough draft, not an approved final take. Follow docs/showtime-execution.md and docs/review-workflow.md: get the scenario approved, prepare materials, record the final take and export it. Do not fake approvals. Check AXe availability and FFmpeg 9 compatibility with upstream through studio/bin.'
+  ].join('\n\n')
+  return [
+    'Продолжи создание демо-видео в проекте Showtime Studio. Сначала прочитай SKILL.md: '+b.skill_path+' и docs/showtime-execution.md, docs/review-workflow.md.',
+    'Проект: '+p.path+'\nrun.json: '+p.path+'/run.json\nБриф: '+p.path+'/studio-brief.json\nПриложение: '+appText+' · исходники: '+appDir+'\nСимулятор: '+deviceText+'\nСценарий: '+b.scenario+'\nКадрирование: '+b.layout+', лимит записи: '+b.duration+' с',
+    'Продолжай в созданной папке проекта. studio-brief.json и ручной черновик draft-*.mp4 — это только бриф и черновик, а не согласованная финальная съёмка. Следуй docs/showtime-execution.md и docs/review-workflow.md: получи утверждение сценария, подготовь материалы, запиши финальный дубль и экспортируй. Не подделывай approvals. Проверь доступность AXe и совместимость FFmpeg 9 с upstream через studio/bin.'
+  ].join('\n\n')
+}
+prod('status').then(st=>{ if(st&&(st.state==='recording'||st.state==='finishing')) startCaptureWatch(st); else if(st) updateCaptureBar(st) }).catch(()=>{})
